@@ -15,11 +15,18 @@ class BucketClient:
 
     _trace_to_artifact = {}
     _lock = Lock()
-    _trace_id_pattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+    _chain_write_lock = Lock()
+
+    # Shared across BucketClient instances in this backend process.
+    # This stores ONLY the hash returned by a successful Bucket request.
+    _last_response_hash = None
+
+    _trace_id_pattern = re.compile(
+        r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+    )
 
     def __init__(self):
         self.base_url = os.getenv("BUCKET_URL")
-        self._last_response_hash = None
 
         if not self.base_url:
             raise RuntimeError(
@@ -28,7 +35,10 @@ class BucketClient:
 
     def get_latest_hash(self):
         """
-        Fetch the latest hash from Bucket.
+        Fetch the current latest hash from Bucket.
+
+        This is used to initialize the chain when this backend process
+        does not yet have a successful locally saved Bucket hash.
 
         Returns:
             str | None:
@@ -50,7 +60,7 @@ class BucketClient:
             latest_hash = data.get("last_hash")
 
             logger.info(
-                "Bucket latest hash: %s",
+                "[BUCKET CHAIN] /latest-hash returned: %s",
                 latest_hash
             )
 
@@ -58,7 +68,7 @@ class BucketClient:
 
         except Exception as exc:
             logger.warning(
-                "Unable to fetch latest bucket hash: %s",
+                "[BUCKET CHAIN] Unable to fetch latest Bucket hash: %s",
                 exc
             )
 
@@ -81,6 +91,7 @@ class BucketClient:
             return None
 
         trace_id = trace_id.strip()
+
         with self._lock:
             mapped_artifact_id = self._trace_to_artifact.get(trace_id)
 
@@ -93,8 +104,11 @@ class BucketClient:
 
                 if response.status_code == 200:
                     data = response.json()
+
                     if not isinstance(data, dict):
-                        raise ValueError("Bucket artifact response must be an object")
+                        raise ValueError(
+                            "Bucket artifact response must be an object"
+                        )
 
                     logger.info(
                         "Successfully retrieved artifact for id %s "
@@ -121,21 +135,29 @@ class BucketClient:
                 params={"trace_id": trace_id},
                 timeout=15,
             )
+
             response.raise_for_status()
             data = response.json()
+
         except Exception as exc:
             logger.warning(
                 "Unable to query Bucket artifacts for trace_id %s: %s",
                 trace_id,
                 exc,
             )
+
             return None
 
-        if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("artifacts"), list)
+        ):
             logger.warning(
-                "Bucket artifact query returned a malformed response for trace_id %s",
+                "Bucket artifact query returned a malformed response "
+                "for trace_id %s",
                 trace_id,
             )
+
             return None
 
         matches = [
@@ -148,11 +170,13 @@ class BucketClient:
                 and artifact["artifact_id"]
             )
         ]
+
         if not matches:
             logger.info(
                 "Artifact with trace_id %s not found in Bucket.",
                 trace_id,
             )
+
             return None
 
         selected_artifact = max(
@@ -162,6 +186,7 @@ class BucketClient:
                 artifact["artifact_id"],
             ),
         )
+
         artifact_id = selected_artifact["artifact_id"]
 
         try:
@@ -169,16 +194,23 @@ class BucketClient:
                 f"{self.base_url}/bucket/artifact/{artifact_id}",
                 timeout=15,
             )
+
             response.raise_for_status()
+
             artifact = response.json()
+
             if not isinstance(artifact, dict):
-                raise ValueError("Bucket artifact response must be an object")
+                raise ValueError(
+                    "Bucket artifact response must be an object"
+                )
+
         except Exception as exc:
             logger.warning(
                 "Unable to fetch artifact from Bucket for id %s: %s",
                 artifact_id,
                 exc,
             )
+
             return None
 
         with self._lock:
@@ -189,46 +221,73 @@ class BucketClient:
             artifact_id,
             trace_id,
         )
+
         return artifact
 
     def _resolve_parent_hash(self):
         """
-        Determine the parent hash for the next artifact.
+        Determine the parent hash for the next Bucket artifact.
 
-        Priority:
+        Chain behavior:
 
-        1. Bucket /latest-hash value, if available.
-        2. Hash returned by the previous successful /artifact call.
-        3. None for the first artifact.
+        FIRST REQUEST:
+            1. Check whether a previous successful Bucket response hash
+               already exists in this backend process.
+            2. If not, call /bucket/latest-hash.
+            3. Use the returned last_hash as parent_hash.
+            4. If last_hash is null, use parent_hash=None.
 
-        Important:
-        The hash returned by /artifact represents the newly
-        created artifact and becomes the parent_hash for the
-        next artifact.
+        SUBSEQUENT REQUESTS:
+            Always use the hash returned by the previous successful
+            Bucket artifact request.
+
+        IMPORTANT:
+            A failed request never changes _last_response_hash.
         """
+
+        # --------------------------------------------------
+        # Subsequent requests:
+        # The successful Bucket response hash is authoritative.
+        # Do NOT call /latest-hash again.
+        # --------------------------------------------------
+
+        if BucketClient._last_response_hash:
+            logger.info(
+                "[BUCKET CHAIN] Using previous successful Bucket hash "
+                "as parent_hash: %s",
+                BucketClient._last_response_hash,
+            )
+
+            return BucketClient._last_response_hash
+
+        # --------------------------------------------------
+        # First request:
+        # Get the current chain head from Bucket.
+        # --------------------------------------------------
 
         latest_hash = self.get_latest_hash()
 
+        logger.info(
+            "[BUCKET CHAIN] Initial latest_hash = %s",
+            latest_hash
+        )
+
         if latest_hash:
             logger.info(
-                "Using Bucket latest hash as parent_hash: %s",
-                latest_hash
+                "[BUCKET CHAIN] Using Bucket latest_hash as "
+                "first parent_hash: %s",
+                latest_hash,
             )
 
             return latest_hash
 
-        if self._last_response_hash:
-            logger.info(
-                "Bucket latest hash is null. "
-                "Using previous artifact hash as parent_hash: %s",
-                self._last_response_hash
-            )
-
-            return self._last_response_hash
+        # --------------------------------------------------
+        # Bucket has no existing chain.
+        # --------------------------------------------------
 
         logger.info(
-            "Bucket latest hash is null and no previous artifact "
-            "hash exists. Using parent_hash=null for first artifact."
+            "[BUCKET CHAIN] latest_hash is null/unavailable. "
+            "Using parent_hash=None for first artifact."
         )
 
         return None
@@ -238,134 +297,154 @@ class BucketClient:
         canonical_intelligence: dict
     ):
         """
-        Store canonical intelligence in Bucket.
+        Store canonical intelligence in Bucket using a strict
+        sequential parent-hash chain.
 
-        Parent-hash behavior:
+        Chain:
 
-        First artifact:
-            parent_hash = None
+            First request:
+                /latest-hash -> parent_hash
 
-        Subsequent artifact:
-            parent_hash = hash returned by the previous
-            successful /artifact request, unless
-            /latest-hash provides a valid hash.
+            Successful request:
+                Bucket response hash -> next parent_hash
 
-        The hash generated by Bucket for the current artifact
-        is stored locally and becomes the parent_hash for the
-        next artifact when /latest-hash returns null.
+            Next successful request:
+                previous response hash -> next parent_hash
+
+        Request behavior:
+
+            - Exactly ONE POST attempt is made.
+            - Invalid parent_hash is NOT retried.
+            - Failed requests NEVER advance the chain.
+            - Only a successful Bucket response can update
+              _last_response_hash.
         """
-
-        parent_hash = self._resolve_parent_hash()
-
-        artifact_id = str(uuid.uuid4())
 
         trace_id = canonical_intelligence.get("trace_id")
 
-        bucket_payload = {
-            "artifact_id": artifact_id,
-
-            "trace_id": trace_id,
-
-            "timestamp_utc": (
-                canonical_intelligence.get("timestamp")
-            ),
-
-            "schema_version": (
-                canonical_intelligence.get("schema_version")
-            ),
-
-            "source_module_id": "samachar",
-
-            "artifact_type": "canonical_intelligence",
-
-            "parent_hash": parent_hash,
-
-            "payload": canonical_intelligence,
-        }
-
-        logger.info(
-            "Storing artifact in Bucket. "
-            "parent_hash=%s artifact_id=%s trace_id=%s",
-            parent_hash,
-            artifact_id,
-            trace_id
-        )
-
         # --------------------------------------------------
-        # Diagnostic: calculate serialized payload size.
+        # Serialize chain writes.
         #
-        # This helps determine whether Bucket is rejecting
-        # large canonical artifacts.
+        # This prevents two requests in this backend process
+        # from using the same parent hash simultaneously.
         # --------------------------------------------------
 
-        try:
-            serialized_payload = json.dumps(
-                bucket_payload,
-                ensure_ascii=False,
-                default=str
-            )
+        with self._chain_write_lock:
 
-            payload_size_bytes = len(
-                serialized_payload.encode("utf-8")
-            )
+            parent_hash = self._resolve_parent_hash()
+
+            artifact_id = str(uuid.uuid4())
+
+            bucket_payload = {
+                "artifact_id": artifact_id,
+                "trace_id": trace_id,
+                "timestamp_utc": canonical_intelligence.get("timestamp"),
+                "schema_version": canonical_intelligence.get("schema_version"),
+                "source_module_id": "samachar",
+                "artifact_type": "canonical_intelligence",
+                "parent_hash": parent_hash,
+                "payload": canonical_intelligence,
+            }
+
+            # --------------------------------------------------
+            # Chain debug logging.
+            # --------------------------------------------------
 
             logger.info(
-                "Bucket artifact payload size: %.2f MB",
-                payload_size_bytes / (1024 * 1024)
+                "[BUCKET CHAIN] Sending artifact."
             )
 
-        except Exception as exc:
-            logger.warning(
-                "Unable to calculate Bucket payload size: %s",
-                exc
+            print(f"[BUCKET CHAIN] parent_hash_sent={parent_hash}", flush=True)
+
+            logger.info(
+                "[BUCKET CHAIN] artifact_id=%s trace_id=%s",
+                artifact_id,
+                trace_id
             )
 
-        # --------------------------------------------------
-        # Send artifact to Bucket.
-        # --------------------------------------------------
+            # --------------------------------------------------
+            # Calculate payload size for debugging.
+            # --------------------------------------------------
 
-        try:
-            response = requests.post(
-                f"{self.base_url}/bucket/artifact",
-                json=bucket_payload,
-                timeout=30
-            )
+            try:
+                serialized_payload = json.dumps(
+                    bucket_payload,
+                    ensure_ascii=False,
+                    default=str,
+                )
 
-        except requests.exceptions.RequestException as exc:
-            logger.error(
-                "Bucket request failed before receiving a response: %s",
-                exc
-            )
-            raise
+                payload_size_bytes = len(
+                    serialized_payload.encode("utf-8")
+                )
 
-        # --------------------------------------------------
-        # IMPORTANT:
-        # Capture the actual Bucket response body when the
-        # server rejects the artifact.
-        #
-        # Previously raise_for_status() only exposed:
-        # "400 Client Error: Bad Request"
-        #
-        # The response body may contain the actual contract
-        # validation error.
-        # --------------------------------------------------
+                logger.info(
+                    "Bucket artifact payload size: %.2f MB",
+                    payload_size_bytes / (1024 * 1024),
+                )
 
-        if not response.ok:
+            except Exception as exc:
+                logger.warning(
+                    "Unable to calculate Bucket payload size: %s",
+                    exc,
+                )
 
-            logger.error(
-                "Bucket rejected artifact. "
-                "status=%s response=%s",
-                response.status_code,
-                response.text
-            )
+            # --------------------------------------------------
+            # ONE AND ONLY ONE POST REQUEST.
+            # --------------------------------------------------
 
-            raise requests.HTTPError(
-                (
-                    f"Bucket returned {response.status_code}: "
-                    f"{response.text}"
-                ),
-                response=response
-            )
+            try:
+                response = requests.post(
+                    f"{self.base_url}/bucket/artifact",
+                    json=bucket_payload,
+                    timeout=30,
+                )
+
+            except requests.exceptions.RequestException as exc:
+                logger.error(
+                    "Bucket request failed before receiving a response: %s",
+                    exc,
+                )
+
+                # Do NOT modify _last_response_hash.
+                raise
+
+            # --------------------------------------------------
+            # Bucket rejected the artifact.
+            #
+            # NO RETRY.
+            # NO latest-hash refresh.
+            # NO chain-state modification.
+            # --------------------------------------------------
+
+            if not response.ok:
+
+                logger.error(
+                    "[BUCKET CHAIN] Artifact rejected."
+                )
+
+                logger.error(
+                    "[BUCKET CHAIN] status=%s",
+                    response.status_code
+                )
+
+                logger.error(
+                    "[BUCKET CHAIN] parent_hash_sent=%s",
+                    parent_hash
+                )
+
+                logger.error(
+                    "[BUCKET CHAIN] response=%s",
+                    response.text
+                )
+
+                # The previous successful hash remains untouched.
+                raise requests.HTTPError(
+                    (
+                        f"Bucket returned {response.status_code}: "
+                        f"{response.text}"
+                    ),
+                    response=response,
+                )
 
         # --------------------------------------------------
         # Parse successful response.
@@ -378,7 +457,7 @@ class BucketClient:
             logger.error(
                 "Bucket returned a successful HTTP status but "
                 "invalid JSON response: %s",
-                exc
+                exc,
             )
 
             raise RuntimeError(
@@ -386,9 +465,7 @@ class BucketClient:
             ) from exc
 
         # --------------------------------------------------
-        # IMPORTANT:
-        # Only update trace_id -> artifact_id AFTER Bucket
-        # successfully stores the artifact.
+        # Process successful response.
         # --------------------------------------------------
 
         if isinstance(resp_json, dict):
@@ -400,29 +477,60 @@ class BucketClient:
                 or artifact_id
             )
 
+            # --------------------------------------------------
+            # Save trace -> artifact mapping only after success.
+            # --------------------------------------------------
+
             if trace_id:
+
                 with self._lock:
+
                     self._trace_to_artifact[
                         trace_id
                     ] = successful_artifact_id
+
+            # --------------------------------------------------
+            # IMPORTANT:
+            #
+            # Bucket's generated hash becomes the parent hash
+            # for the NEXT request.
+            # --------------------------------------------------
 
             generated_hash = resp_json.get("hash")
 
             if generated_hash:
 
-                self._last_response_hash = generated_hash
+                BucketClient._last_response_hash = generated_hash
 
                 logger.info(
-                    "Bucket generated artifact hash: %s",
-                    generated_hash
+                    "[BUCKET CHAIN] SUCCESS."
+                )
+
+                print(f"[BUCKET CHAIN] Bucket generated hash={generated_hash}", flush=True)
+
+                logger.info(
+                    "[BUCKET CHAIN] This hash will be used as "
+                    "parent_hash for the next artifact.",
                 )
 
             else:
 
                 logger.warning(
-                    "Bucket artifact response did not contain "
-                    "a generated hash."
+                    "[BUCKET CHAIN] Successful Bucket response "
+                    "did not contain a generated hash."
                 )
+
+                logger.warning(
+                    "[BUCKET CHAIN] The next request will have to "
+                    "resolve its parent from /bucket/latest-hash."
+                )
+
+        else:
+
+            logger.warning(
+                "[BUCKET CHAIN] Bucket artifact response was not "
+                "a JSON object."
+            )
 
         logger.info(
             "Artifact stored successfully in Bucket."

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Header from '@/components/Header'
-import { Video, Sparkles, Loader2, AlertCircle, RotateCcw } from 'lucide-react'
+import { Video, Sparkles, Loader2, AlertCircle, RotateCcw, Download } from 'lucide-react'
 
 type JobStatus = {
   status?: string
@@ -16,6 +16,17 @@ type JobStatus = {
   message?: string
   detail?: string
   [key: string]: unknown
+}
+
+interface TTVGeneratePayload {
+  prompt: string
+  aspect_ratio: string
+  duration: number
+  fps: number
+  language: string
+  quality: string
+  style: string
+  voice: boolean
 }
 
 const TTV_API_URL = (process.env.NEXT_PUBLIC_TTV_API_URL || 'http://163.128.209.18:8019').replace(/\/$/, '')
@@ -32,18 +43,29 @@ async function readJson(response: Response) {
 }
 
 async function startVideoGeneration(prompt: string) {
+  const payload: TTVGeneratePayload = {
+    prompt,
+    aspect_ratio: '9:16',
+    duration: 15,
+    fps: 24,
+    language: 'en',
+    quality: 'high',
+    style: 'realistic',
+    voice: true,
+  }
+
   const response = await fetch(`${TTV_API_URL}/api/v1/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(payload),
   })
-  const payload = await readJson(response)
+  const responseData = await readJson(response)
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(payload, `Video generation failed with status ${response.status}.`))
+    throw new Error(getErrorMessage(responseData, `Video generation failed with status ${response.status}.`))
   }
 
-  const jobId = payload?.job_id || payload?.jobId
+  const jobId = responseData?.job_id || responseData?.jobId || (typeof responseData?.id === 'string' ? responseData.id : undefined)
   if (typeof jobId !== 'string' || !jobId) {
     throw new Error('The video service did not return a job ID.')
   }
@@ -57,6 +79,7 @@ export default function TTVPage() {
   const [progress, setProgress] = useState(0)
   const [processingStatus, setProcessingStatus] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [isDownloading, setIsDownloading] = useState(false)
   const pollingCancelledRef = useRef(false)
 
   useEffect(() => {
@@ -96,11 +119,15 @@ export default function TTVPage() {
         }
         if (status) setProcessingStatus(`Status: ${status}`)
 
-        const videoId = payload?.video_id || payload?.videoId
-        if (videoId && (status === 'completed' || status === 'complete' || status === 'success' || !status)) {
+        const isCompleted =
+          ['completed', 'complete', 'success', 'done', 'finished'].includes(status) ||
+          ((reportedProgress === 100 || reportedProgress === 1) && status !== 'failed' && status !== 'error')
+
+        if (isCompleted) {
           setProgress(100)
           setProcessingStatus('Video ready')
-          setVideoUrl(`${TTV_API_URL}/api/v1/videos/${encodeURIComponent(String(videoId))}?stream=true`)
+          const videoJobId = payload?.job_id || payload?.jobId || jobId
+          setVideoUrl(`${TTV_API_URL}/api/v1/videos/${encodeURIComponent(String(videoJobId))}?stream=true`)
           return
         }
 
@@ -127,6 +154,28 @@ export default function TTVPage() {
     setProcessingStatus(null)
     setError(null)
     setIsGenerating(false)
+  }
+
+  const handleDownload = async () => {
+    if (!videoUrl) return
+    setIsDownloading(true)
+    try {
+      const res = await fetch(videoUrl)
+      if (!res.ok) throw new Error('Download failed')
+      const blob = await res.blob()
+      const blobUrl = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = blobUrl
+      link.download = `generated-video-${Date.now()}.mp4`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      window.URL.revokeObjectURL(blobUrl)
+    } catch {
+      window.open(videoUrl, '_blank')
+    } finally {
+      setIsDownloading(false)
+    }
   }
 
   return (
@@ -212,7 +261,7 @@ export default function TTVPage() {
             <section className="glass-effect rounded-3xl p-8 border border-white/20">
               <div className="flex items-center justify-between mb-6">
                 <h2 className="text-2xl font-semibold text-white">Generated Video</h2>
-                {(videoUrl || error) && (
+                {error && !videoUrl && (
                   <button
                     onClick={handleNewPrompt}
                     className="flex items-center space-x-2 text-sm text-gray-400 hover:text-white transition-colors"
@@ -224,12 +273,39 @@ export default function TTVPage() {
               </div>
 
               {videoUrl ? (
-                <video
-                  src={videoUrl}
-                  controls
-                  autoPlay
-                  className="w-full aspect-video rounded-2xl bg-black object-contain"
-                />
+                <div className="space-y-4">
+                  <video
+                    src={videoUrl}
+                    controls
+                    autoPlay
+                    className="w-full aspect-video rounded-2xl bg-black object-contain shadow-2xl"
+                  />
+                  <div className="flex items-center justify-between text-xs text-gray-400 px-1">
+                    <span>Format: MP4 (stream)</span>
+                    <button
+                      onClick={handleDownload}
+                      disabled={isDownloading}
+                      className="flex items-center space-x-2 text-sm text-purple-300 hover:text-white bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/30 px-3 py-1.5 rounded-xl transition-all"
+                      title="Download MP4 video"
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      <span>Download</span>
+                    </button>
+                  </div>
+                  <div className="flex justify-end pt-1">
+                    <button
+                      onClick={handleNewPrompt}
+                      className="flex items-center space-x-2 text-sm text-gray-400 hover:text-white transition-colors"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>New prompt</span>
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div className="aspect-video rounded-2xl border border-dashed border-white/20 bg-black/30 flex items-center justify-center text-center p-6">
                   <p className="text-gray-500">

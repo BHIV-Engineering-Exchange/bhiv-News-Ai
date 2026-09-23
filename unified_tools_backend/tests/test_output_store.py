@@ -57,6 +57,12 @@ def test_output_store_rejects_unsafe_trace_id(tmp_path):
 
 def test_bucket_receives_compact_reference_for_large_payload(monkeypatch):
     monkeypatch.setenv("BUCKET_URL", "http://bucket.test")
+    monkeypatch.setattr(
+        bucket_client.BucketClient,
+        "_last_response_hash",
+        None,
+        raising=False,
+    )
     posted = {}
 
     def fake_get(*args, **kwargs):
@@ -95,6 +101,58 @@ def test_bucket_receives_compact_reference_for_large_payload(monkeypatch):
     assert response["success"] is True
     assert posted["payload"]["output_size_bytes"] > 16 * 1024 * 1024
     assert "payload" not in posted["payload"]
+
+
+def test_bucket_retries_stale_parent_hash(monkeypatch):
+    monkeypatch.setenv("BUCKET_URL", "http://bucket.test")
+    monkeypatch.setattr(
+        bucket_client.BucketClient,
+        "_last_response_hash",
+        None,
+        raising=False,
+    )
+    latest_hashes = iter(["hash-before", "hash-after"])
+    posted = []
+
+    def fake_get(*args, **kwargs):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"last_hash": next(latest_hashes)}
+        return response
+
+    def fake_post(*args, **kwargs):
+        posted.append(kwargs["json"])
+        if len(posted) == 1:
+            response = Mock()
+            response.ok = False
+            response.status_code = 400
+            response.text = (
+                '{"detail":{"message":"Invalid parent_hash"}}'
+            )
+            return response
+
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "success": True,
+            "artifact_id": posted[-1]["artifact_id"],
+            "hash": "hash-final",
+        }
+        return response
+
+    monkeypatch.setattr(bucket_client.requests, "get", fake_get)
+    monkeypatch.setattr(bucket_client.requests, "post", fake_post)
+
+    response = bucket_client.BucketClient().store_artifact(
+        {"trace_id": "SAM-TRACE-retry"}
+    )
+
+    assert response["success"] is True
+    assert [payload["parent_hash"] for payload in posted] == [
+        "hash-before",
+        "hash-after",
+    ]
+    assert posted[0]["artifact_id"] != posted[1]["artifact_id"]
 
 
 def _bucket_response(status_code, payload):

@@ -1,3 +1,5 @@
+import analysis.bucket_client
+print("BUCKET CLIENT LOADED FROM:", analysis.bucket_client.__file__, flush=True)
 import traceback
 import logging
 
@@ -7966,6 +7968,13 @@ async def ingest_file(file: UploadFile = File(...)):
         }
 
         try:
+            import inspect
+            print(
+                "🔥 BucketClient file:",
+                inspect.getfile(BucketClient),
+                flush=True
+            )
+
             bucket_artifact = BucketClient().store_artifact(
                 bucket_metadata
             )
