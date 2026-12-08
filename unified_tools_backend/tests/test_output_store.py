@@ -3,6 +3,7 @@ import asyncio
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 from analysis import bucket_client
 from runtime.output_store import (
@@ -103,56 +104,27 @@ def test_bucket_receives_compact_reference_for_large_payload(monkeypatch):
     assert "payload" not in posted["payload"]
 
 
-def test_bucket_retries_stale_parent_hash(monkeypatch):
+def test_bucket_rejects_stale_parent_hash_without_retry_or_advancing_chain(monkeypatch):
     monkeypatch.setenv("BUCKET_URL", "http://bucket.test")
     monkeypatch.setattr(
         bucket_client.BucketClient,
         "_last_response_hash",
-        None,
+        "hash-before",
         raising=False,
     )
-    latest_hashes = iter(["hash-before", "hash-after"])
-    posted = []
+    get = Mock()
+    rejection = Mock(ok=False, status_code=400, text='{"detail":"Invalid parent_hash"}')
+    post = Mock(return_value=rejection)
+    monkeypatch.setattr(bucket_client.requests, "get", get)
+    monkeypatch.setattr(bucket_client.requests, "post", post)
 
-    def fake_get(*args, **kwargs):
-        response = Mock()
-        response.raise_for_status.return_value = None
-        response.json.return_value = {"last_hash": next(latest_hashes)}
-        return response
+    with pytest.raises(requests.HTTPError, match="Invalid parent_hash"):
+        bucket_client.BucketClient().store_artifact({"trace_id": "SAM-TRACE-stale-parent"})
 
-    def fake_post(*args, **kwargs):
-        posted.append(kwargs["json"])
-        if len(posted) == 1:
-            response = Mock()
-            response.ok = False
-            response.status_code = 400
-            response.text = (
-                '{"detail":{"message":"Invalid parent_hash"}}'
-            )
-            return response
-
-        response = Mock()
-        response.ok = True
-        response.json.return_value = {
-            "success": True,
-            "artifact_id": posted[-1]["artifact_id"],
-            "hash": "hash-final",
-        }
-        return response
-
-    monkeypatch.setattr(bucket_client.requests, "get", fake_get)
-    monkeypatch.setattr(bucket_client.requests, "post", fake_post)
-
-    response = bucket_client.BucketClient().store_artifact(
-        {"trace_id": "SAM-TRACE-retry"}
-    )
-
-    assert response["success"] is True
-    assert [payload["parent_hash"] for payload in posted] == [
-        "hash-before",
-        "hash-after",
-    ]
-    assert posted[0]["artifact_id"] != posted[1]["artifact_id"]
+    get.assert_not_called()
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["parent_hash"] == "hash-before"
+    assert bucket_client.BucketClient._last_response_hash == "hash-before"
 
 
 def _bucket_response(status_code, payload):

@@ -5,19 +5,10 @@ This module is intentionally standalone: no API wiring, no auth, no ingestion mu
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from typing import Any, Dict, List, Optional, Tuple
-
-REQUIRED_RESULT_FIELDS = [
-    "event_id",
-    "geo",
-    "timestamp",
-    "truth_level",
-    "conflict_flag",
-    "signal_type",
-    "is_sensitive",
-]
 
 SIGNAL_SEVERITY_ORDER = {
     "critical": 4,
@@ -82,10 +73,38 @@ def _parse_time(ts: Any) -> str:
 
 
 def _is_complete_joined_record(record: Dict[str, Any]) -> bool:
-    for field in REQUIRED_RESULT_FIELDS:
-        if field not in record:
-            return False
-    return True
+    return (
+        all(
+            isinstance(record.get(field), str) and record[field].strip()
+            for field in ("event_id", "geo", "timestamp", "signal_type")
+        )
+        and _truth_level(record.get("truth_level")) is not None
+        and _normalize_bool(record.get("conflict_flag")) is not None
+        and _normalize_bool(record.get("is_sensitive")) is not None
+    )
+
+
+def _truth_level(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _unique_records_by_event_id(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Collapse identical rows and exclude event IDs with conflicting versions."""
+    indexed = {}
+    ambiguous_ids = set()
+    for record in records:
+        event_id = record.get("event_id")
+        if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        previous = indexed.setdefault(event_id, record)
+        if previous is not record and json.dumps(previous, sort_keys=True) != json.dumps(record, sort_keys=True):
+            ambiguous_ids.add(event_id)
+    return {event_id: record for event_id, record in indexed.items() if event_id not in ambiguous_ids}
 
 
 def join_events_signals(
@@ -93,17 +112,10 @@ def join_events_signals(
     signals: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """Join event and signal datasets by event_id and drop partial records."""
-    signal_by_event_id: Dict[str, Dict[str, Any]] = {}
-    for signal in signals:
-        event_id = signal.get("event_id")
-        if isinstance(event_id, str) and event_id:
-            signal_by_event_id[event_id] = signal
+    signal_by_event_id = _unique_records_by_event_id(signals)
 
     joined: List[Dict[str, Any]] = []
-    for event in events:
-        event_id = event.get("event_id")
-        if not isinstance(event_id, str) or not event_id:
-            continue
+    for event_id, event in _unique_records_by_event_id(events).items():
         signal = signal_by_event_id.get(event_id)
         if not signal:
             continue
@@ -179,9 +191,9 @@ def filter_events(
 
 
 def _route_for_result(item: Dict[str, Any]) -> str:
-    sensitive = _normalize_bool(item.get("is_sensitive")) is True
-    truth_level = _to_int(item.get("truth_level"), default=99)
-    if sensitive or truth_level <= 1:
+    sensitive = _normalize_bool(item.get("is_sensitive"))
+    truth_level = _truth_level(item.get("truth_level"))
+    if sensitive is not False or truth_level is None or truth_level <= 1:
         return "guptachar"
     return "samachar"
 
@@ -222,13 +234,17 @@ def build_summary(results: List[Dict[str, Any]], query: Dict[str, Any]) -> str:
     )
 
 
-def build_response(query: Dict[str, Any], filtered_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def build_response(
+    query: Dict[str, Any], filtered_results: List[Dict[str, Any]], *, public_only: bool = False
+) -> Dict[str, Any]:
     routed_results: List[Dict[str, Any]] = []
     overall_route = "samachar"
 
     for item in filtered_results:
         route = _route_for_result(item)
         if route == "guptachar":
+            if public_only:
+                continue
             overall_route = "guptachar"
 
         routed_results.append(
@@ -270,7 +286,10 @@ def run_query(
     registry: str,
     query: Dict[str, Any],
     base_dir: str = ".",
+    *,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
+    """Run retrieval. Public callers must set public_only on the server side."""
     events = load_intel_events(registry=registry, base_dir=base_dir)
     signals = load_signals(registry=registry, base_dir=base_dir)
 
@@ -286,7 +305,7 @@ def run_query(
         conflict_flag=query.get("conflict_flag"),
     )
 
-    return build_response(query=query, filtered_results=filtered)
+    return build_response(query=query, filtered_results=filtered, public_only=public_only)
 
 
 def run_queries_file(
@@ -294,6 +313,8 @@ def run_queries_file(
     queries_path: str,
     output_path: str,
     base_dir: str = ".",
+    *,
+    public_only: bool = False,
 ) -> Dict[str, Any]:
     with open(queries_path, "r", encoding="utf-8") as handle:
         payload = json.load(handle)
@@ -302,7 +323,9 @@ def run_queries_file(
     outputs = []
     for query in queries:
         if isinstance(query, dict):
-            outputs.append(run_query(registry=registry, query=query, base_dir=base_dir))
+            outputs.append(
+                run_query(registry=registry, query=query, base_dir=base_dir, public_only=public_only)
+            )
 
     result_payload = {"registry": registry, "outputs": outputs}
     with open(output_path, "w", encoding="utf-8") as handle:
@@ -313,9 +336,16 @@ def run_queries_file(
 
 if __name__ == "__main__":
     script_dir = os.path.dirname(os.path.abspath(__file__))
+    parser = argparse.ArgumentParser(description="Run the sample intelligence queries")
+    parser.add_argument("--public-only", action="store_true")
+    parser.add_argument("--output")
+    args = parser.parse_args()
+    if args.public_only and not args.output:
+        parser.error("--public-only requires --output")
     run_queries_file(
         registry="demo",
         queries_path=os.path.join(script_dir, "fixtures", "sample_queries.json"),
-        output_path=os.path.join(script_dir, "fixtures", "sample_outputs.json"),
+        output_path=args.output or os.path.join(script_dir, "fixtures", "sample_outputs.json"),
         base_dir=os.path.join(script_dir, "data"),
+        public_only=args.public_only,
     )

@@ -19,7 +19,10 @@ import os
 import tempfile
 from typing import Any, Dict, List, Tuple
 
-from query_engine import run_queries_file
+if __package__:
+    from .query_engine import _is_complete_joined_record, _route_for_result, run_queries_file
+else:
+    from query_engine import _is_complete_joined_record, _route_for_result, run_queries_file
 
 ALLOWED_ROUTES = {"samachar", "guptachar"}
 EXPECTED_RESULT_KEYS = [
@@ -40,6 +43,7 @@ EXPECTED_OUTPUT_KEYS = [
     "route",
     "tts_text",
 ]
+SIGNAL_KEYS = ("event_id", "signal_type", "truth_level", "conflict_flag", "is_sensitive")
 
 
 def _sha256_file(path: str) -> str:
@@ -50,17 +54,6 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-def _route_expected(is_sensitive: Any, truth_level: Any) -> str:
-    sensitive = bool(is_sensitive)
-    try:
-        truth = int(truth_level)
-    except (TypeError, ValueError):
-        truth = 99
-    if sensitive or truth <= 1:
-        return "guptachar"
-    return "samachar"
-
-
 def _validate_output_object(output: Dict[str, Any], idx: int) -> List[str]:
     errors: List[str] = []
 
@@ -68,8 +61,12 @@ def _validate_output_object(output: Dict[str, Any], idx: int) -> List[str]:
         errors.append(f"output[{idx}] keys mismatch: {sorted(output.keys())}")
 
     route = output.get("route")
-    if route not in ALLOWED_ROUTES:
+    if not isinstance(route, str) or route not in ALLOWED_ROUTES:
         errors.append(f"output[{idx}] invalid route: {route}")
+    if not isinstance(output.get("query"), dict):
+        errors.append(f"output[{idx}].query must be an object")
+    if not isinstance(output.get("summary"), str) or output.get("tts_text") != output.get("summary"):
+        errors.append(f"output[{idx}].tts_text must match the text summary")
 
     results = output.get("results")
     signals = output.get("signals")
@@ -81,7 +78,8 @@ def _validate_output_object(output: Dict[str, Any], idx: int) -> List[str]:
         errors.append(f"output[{idx}].signals must be list")
         return errors
 
-    result_event_ids = []
+    result_event_ids = set()
+    expected_signals = []
     any_guptachar = False
 
     for ridx, result in enumerate(results):
@@ -94,24 +92,31 @@ def _validate_output_object(output: Dict[str, Any], idx: int) -> List[str]:
                 f"output[{idx}].results[{ridx}] keys mismatch: {sorted(result.keys())}"
             )
 
-        if result.get("route") not in ALLOWED_ROUTES:
+        if not _is_complete_joined_record(result):
+            errors.append(f"output[{idx}].results[{ridx}] has incomplete or invalid fields")
+            continue
+
+        result_route = result.get("route")
+        if not isinstance(result_route, str) or result_route not in ALLOWED_ROUTES:
             errors.append(
                 f"output[{idx}].results[{ridx}] invalid route: {result.get('route')}"
             )
 
-        expected_route = _route_expected(result.get("is_sensitive"), result.get("truth_level"))
-        if result.get("route") != expected_route:
+        expected_route = _route_for_result(result)
+        if result_route != expected_route:
             errors.append(
                 "output[%d].results[%d] route mismatch: got=%s expected=%s"
                 % (idx, ridx, result.get("route"), expected_route)
             )
 
-        if result.get("route") == "guptachar":
+        if expected_route == "guptachar":
             any_guptachar = True
 
-        event_id = result.get("event_id")
-        if isinstance(event_id, str):
-            result_event_ids.append(event_id)
+        event_id = result["event_id"]
+        if event_id in result_event_ids:
+            errors.append(f"output[{idx}].results[{ridx}] repeats event_id: {event_id}")
+        result_event_ids.add(event_id)
+        expected_signals.append({key: result[key] for key in SIGNAL_KEYS})
 
     expected_overall_route = "guptachar" if any_guptachar else "samachar"
     if route != expected_overall_route:
@@ -119,20 +124,8 @@ def _validate_output_object(output: Dict[str, Any], idx: int) -> List[str]:
             f"output[{idx}] overall route mismatch: got={route} expected={expected_overall_route}"
         )
 
-    signal_event_ids = []
-    for sidx, signal in enumerate(signals):
-        if not isinstance(signal, dict):
-            errors.append(f"output[{idx}].signals[{sidx}] must be object")
-            continue
-        event_id = signal.get("event_id")
-        if isinstance(event_id, str):
-            signal_event_ids.append(event_id)
-
-    if sorted(result_event_ids) != sorted(signal_event_ids):
-        errors.append(
-            "output[%d] signal/result event_id mismatch: results=%s signals=%s"
-            % (idx, sorted(result_event_ids), sorted(signal_event_ids))
-        )
+    if json.dumps(signals, sort_keys=True) != json.dumps(expected_signals, sort_keys=True):
+        errors.append(f"output[{idx}].signals must match the ordered result projection")
 
     return errors
 
@@ -143,8 +136,11 @@ def validate_expected_file(expected_path: str) -> Tuple[bool, List[str]]:
     if not os.path.exists(expected_path):
         return False, [f"expected output not found: {expected_path}"]
 
-    with open(expected_path, "r", encoding="utf-8") as handle:
-        payload = json.load(handle)
+    try:
+        with open(expected_path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return False, [f"cannot read expected output: {exc}"]
 
     if not isinstance(payload, dict):
         return False, ["expected payload must be JSON object"]
