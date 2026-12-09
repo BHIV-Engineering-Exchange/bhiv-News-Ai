@@ -372,11 +372,7 @@ class ManualIntelligenceService:
                 "Manual intelligence content cannot be empty"
             )
 
-        clean_source = (
-            str(source).strip()
-            if source
-            else "operator"
-        )
+        clean_source = str(source or "").strip() or "operator"
 
         # --------------------------------------------------
         # Deterministic full-input fingerprint
@@ -393,22 +389,12 @@ class ManualIntelligenceService:
         # Replay lookup
         # --------------------------------------------------
 
-        replay_record = ReplayStore.get(
-            input_fingerprint
-        )
+        # Keep the content fingerprint stable while isolating submission provenance.
+        replay_scope = ("manual", clean_source)
+        replay_record = ReplayStore.get(input_fingerprint, scope=replay_scope)
 
         if replay_record is not None:
-            replay_result = replay_record["result"]
-
-            replay_result["replay"] = {
-                "status": "HIT",
-                "input_fingerprint": input_fingerprint,
-                "original_trace_id": (
-                    replay_record["trace_id"]
-                ),
-            }
-
-            return replay_result
+            return self._replay_result(replay_record)
 
         # --------------------------------------------------
         # Generate trace
@@ -523,12 +509,24 @@ class ManualIntelligenceService:
         # Save replay record
         # --------------------------------------------------
 
-        ReplayStore.save(
+        saved_record = ReplayStore.save(
             input_fingerprint=input_fingerprint,
             trace_id=trace_id,
             input_type="manual",
             schema_version=self.SCHEMA_VERSION,
             result=canonical_intelligence,
+            scope=replay_scope,
         )
-
+        if saved_record["trace_id"] != trace_id:
+            return self._replay_result(saved_record)
         return canonical_intelligence
+
+    @staticmethod
+    def _replay_result(record: dict) -> dict:
+        result = record["result"]
+        result["replay"] = {
+            "status": "HIT",
+            "input_fingerprint": record["input_fingerprint"],
+            "original_trace_id": record["trace_id"],
+        }
+        return result

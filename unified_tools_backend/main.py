@@ -7143,8 +7143,6 @@ async def ingest_image_intelligence(
 
         vision_service = VisionIntelligenceService()
 
-        bucket_client = BucketClient()
-
         canonical_intelligence = vision_service.process(
             image_bytes=image_bytes,
             filename=image.filename or "uploaded_image",
@@ -7163,40 +7161,41 @@ async def ingest_image_intelligence(
         # SVACS V1 CONTRACT VALIDATION GATE
         # ==========================================
 
-        contract_validation = (
-            SVACSContractValidator.validate(
-                svacs_payload
-            )
-        )
+        contract_errors = SVACSContractValidator.validate(svacs_payload)["errors"]
+        canonical_trace_id = canonical_intelligence.get("trace_id") or request_trace_id
+        if not contract_errors:
+            if svacs_payload["trace_id"] != canonical_trace_id:
+                contract_errors.append("trace_id must match the canonical intelligence trace")
+            if svacs_payload["source_type"] != "image":
+                contract_errors.append("source_type must match the image ingestion route")
 
-        if not contract_validation["valid"]:
-
+        if contract_errors:
             logger.warning(
                 "SVACS contract validation failed request_id=%s trace_id=%s error_count=%d",
                 request_id,
-                svacs_payload.get("trace_id") or request_trace_id,
-                len(contract_validation["errors"]),
+                canonical_trace_id,
+                len(contract_errors),
             )
             _log_ingestion_failure(
                 endpoint="/api/v1/intelligence/image",
                 request_id=request_id,
                 input_type="image",
-                trace_id=svacs_payload.get("trace_id") or request_trace_id,
+                trace_id=canonical_trace_id,
                 validation_result="failed",
                 processing_time_ms=int((time.perf_counter() - started_at) * 1000),
             )
             return _governed_error_response(
-                trace_id=svacs_payload.get("trace_id") or request_trace_id,
+                trace_id=canonical_trace_id,
                 status_code=500,
                 error_code="SVACS_CONTRACT_VALIDATION_FAILED",
-                message="; ".join(contract_validation["errors"]),
+                message="; ".join(contract_errors),
                 stage="svacs_contract_validation",
                 failed_step="SVACS Contract Validation",
                 source_type="image",
             )
 
-        #offline
         try:
+            bucket_client = BucketClient()
             bucket_response = (
                 bucket_client.store_artifact(canonical_intelligence))
 

@@ -7,8 +7,8 @@ class ReplayStore:
     """
     Thread-safe in-memory replay store for Samachar.
 
-    Maps deterministic input fingerprints to their
-    original canonical intelligence result.
+    Maps deterministic input fingerprints within an optional scope
+    to their original canonical intelligence result.
 
     Current implementation is runtime-scoped.
     Persistent replay storage can replace this adapter
@@ -21,7 +21,9 @@ class ReplayStore:
     @classmethod
     def get(
         cls,
-        input_fingerprint: str
+        input_fingerprint: str,
+        *,
+        scope: tuple[str, ...] = (),
     ):
         """
         Return the previously stored canonical result
@@ -33,7 +35,7 @@ class ReplayStore:
 
         with cls._lock:
             record = cls._records.get(
-                input_fingerprint
+                (scope, input_fingerprint)
             )
 
             if record is None:
@@ -49,6 +51,8 @@ class ReplayStore:
         input_type: str,
         schema_version: str,
         result: dict,
+        *,
+        scope: tuple[str, ...] = (),
     ) -> dict:
         """
         Save the original canonical result.
@@ -73,9 +77,9 @@ class ReplayStore:
             )
 
         with cls._lock:
-
+            key = (scope, input_fingerprint)
             existing_record = cls._records.get(
-                input_fingerprint
+                key
             )
 
             if existing_record is not None:
@@ -98,9 +102,7 @@ class ReplayStore:
                 "result": copy.deepcopy(result),
             }
 
-            cls._records[
-                input_fingerprint
-            ] = record
+            cls._records[key] = record
 
             return copy.deepcopy(record)
 
