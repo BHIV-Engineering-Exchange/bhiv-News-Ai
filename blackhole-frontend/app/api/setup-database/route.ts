@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { bhivAuthErrorResponse, verifyBhivApiRequest } from '@/lib/bhivServerAuth'
 
 // This endpoint initializes the database tables
 // Call it once after deployment: POST /api/setup-database
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DB_SETUP !== 'true') {
+    return NextResponse.json({ success: false, error: 'Database setup endpoint is disabled in production' }, { status: 403 })
+  }
+  const auth = verifyBhivApiRequest(request, { requireAdmin: true })
+  if (!auth.ok) {
+    return bhivAuthErrorResponse(auth)
+  }
   try {
     // Create tables using Prisma's raw queries
     const setupQueries = [
@@ -92,6 +100,13 @@ export async function POST(request: NextRequest) {
 
 // GET endpoint to check if database is setup
 export async function GET(request: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DB_SETUP !== 'true') {
+    return NextResponse.json({ success: false, error: 'Database setup endpoint is disabled in production' }, { status: 403 })
+  }
+  const auth = verifyBhivApiRequest(request, { requireAdmin: true })
+  if (!auth.ok) {
+    return bhivAuthErrorResponse(auth)
+  }
   try {
     // Try to query the User table
     await prisma.$queryRaw`SELECT 1 FROM "User" LIMIT 1`

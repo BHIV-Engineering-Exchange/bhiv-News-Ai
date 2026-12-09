@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Header from '../../components/Header'
 import BackendStatus from '../../components/BackendStatus'
 import { checkBackendHealth, getSankalpFeed, type SankalpItem } from '../../lib/api'
+import { bhivFetch } from '../../lib/bhivFetch'
 import { getSavedNews, removeSavedNews, SavedNewsItem } from '../../lib/newsStorage'
 import { Search, Filter, TrendingUp, Clock, Globe, Newspaper, Trash2, PlayCircle, X } from 'lucide-react'
 
@@ -165,7 +166,7 @@ export default function NewsFeed() {
     if (confirm('Remove this article permanently?')) {
       try {
         console.log('🗑️ Sending DELETE request to /api/scraped-news?id=' + id)
-        const response = await fetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
+        const response = await bhivFetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
         console.log('🗑️ DELETE response status:', response.status)
         const result = await response.json()
         console.log('🗑️ DELETE response body:', result)

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Header from '@/components/Header'
 import BackendStatus from '@/components/BackendStatus'
 import { checkBackendHealth } from '@/lib/api'
+import { bhivFetch } from '@/lib/bhivFetch'
 import {
   AlertCircle,
   CheckCircle,
@@ -101,7 +102,7 @@ export default function IngestPage() {
       const formData = new FormData()
       formData.append('file', selectedFile)
 
-      const response = await fetch(
+      const response = await bhivFetch(
         `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/ingest`,
         {
           method: 'POST',

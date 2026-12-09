@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react'
 import { Play, Download, Settings, Zap, Video, Clock, CheckCircle, AlertCircle, ExternalLink } from 'lucide-react'
+import { bhivFetch } from '@/lib/bhivFetch'
 
 interface AIVideoGeneratorProps {
   newsData: any
@@ -32,7 +33,7 @@ export default function AIVideoGenerator({ newsData, onVideoGenerated }: AIVideo
 
   const checkAIStatus = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ai-video-status`)
+      const response = await bhivFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ai-video-status`)
       const result = await response.json()
       if (result.success) {
         setAiStatus(result.data)
@@ -52,7 +53,7 @@ export default function AIVideoGenerator({ newsData, onVideoGenerated }: AIVideo
     setError(null)
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/generate-ai-video`, {
+      const response = await bhivFetch(`${process.env.NEXT_PUBLIC_API_URL}/api/generate-ai-video`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

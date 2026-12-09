@@ -6,13 +6,11 @@ import ProtectedRoute from '@/components/ProtectedRoute'
 
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const { isLoading } = useAuth()
-  
-  // Public routes that don't require authentication
+  const { isLoading, isStrictMode } = useAuth()
+
   const publicRoutes = ['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/setup']
-  const isPublicRoute = publicRoutes.some(route => pathname?.startsWith(route))
-  
-  // Show loading state while checking auth
+  const isPublicRoute = publicRoutes.some((route) => pathname?.startsWith(route))
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blackhole-950 via-blackhole-900 to-infiverse-950 flex items-center justify-center">
@@ -23,14 +21,10 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
       </div>
     )
   }
-  
+
   return (
     <div className="min-h-screen">
-      {isPublicRoute ? (
-        children
-      ) : (
-        <ProtectedRoute>{children}</ProtectedRoute>
-      )}
+      {!isStrictMode || isPublicRoute ? children : <ProtectedRoute>{children}</ProtectedRoute>}
     </div>
   )
 }
@@ -38,9 +32,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
-      <LayoutContent>
-        {children}
-      </LayoutContent>
+      <LayoutContent>{children}</LayoutContent>
     </AuthProvider>
   )
 }

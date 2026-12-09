@@ -22,9 +22,19 @@ class DatabaseManager:
         self.client = None
         self.db = None
 
+        # Validate SQLite directory exists for file-backed DBs
         if self.use_sqlite:
-            # Initialize sqlite3 for tests
-            # Keep no persistent file handle open so tests can delete the DB file.
+            # Initialize sqlite3 for file-backed persistence or tests.
+            # Keep a shared connection only when explicitly using ":memory:".
+            self._memory_conn = None
+            if self.sqlite_path != ":memory:":
+                db_dir = os.path.dirname(os.path.abspath(self.sqlite_path))
+                if db_dir:
+                    os.makedirs(db_dir, exist_ok=True)
+            else:
+                import sqlite3
+                self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                self._memory_conn.row_factory = sqlite3.Row
             self.sqlite_conn = None
             self._init_sqlite_tables()
             # Provide a simple DB-like attribute for compatibility
@@ -111,11 +121,18 @@ class DatabaseManager:
         return
 
     def _open_sqlite_connection(self):
-        """Open a short-lived SQLite connection for a single operation."""
+        """Open a SQLite connection (reusing the in-memory connection when db_path=':memory:')."""
+        if self._memory_conn is not None:
+            return self._memory_conn
         import sqlite3
         conn = sqlite3.connect(self.sqlite_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _close_sqlite_connection(self, conn):
+        """Close per-operation SQLite connections without closing ':memory:'."""
+        if self._memory_conn is None and conn is not None:
+            conn.close()
 
     def _init_sqlite_tables(self):
         """Create SQLite tables used by tests."""
@@ -160,7 +177,7 @@ class DatabaseManager:
             )
             conn.commit()
         finally:
-            conn.close()
+            self._close_sqlite_connection(conn)
     
     def get_scraped_news(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         """Get scraped news articles"""
@@ -185,7 +202,7 @@ class DatabaseManager:
                         })
                     return result
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             cursor = scraped_news.find({}).sort("scrapedAt", -1).skip(offset).limit(limit)
@@ -221,7 +238,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             news_item["scrapedAt"] = news_item.get("scrapedAt", datetime.now().isoformat())
@@ -248,7 +265,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             result = scraped_news.delete_one({"id": news_id})
@@ -267,7 +284,7 @@ class DatabaseManager:
                     cur.execute("SELECT COUNT(*) FROM scraped_news")
                     return cur.fetchone()[0]
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             return scraped_news.count_documents({})
@@ -289,7 +306,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             api_usage = self.db["api_usage"]
             log_entry = {
@@ -338,7 +355,7 @@ class DatabaseManager:
                     }
                     return stats
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             api_usage = self.db["api_usage"]
             cutoff_date = (datetime.now() - timedelta(days=days)).isoformat()
@@ -406,7 +423,7 @@ class DatabaseManager:
                     conn.commit()
                     return deleted_count
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             # Delete old scraped news
             scraped_news = self.db["scraped_news"]
@@ -429,9 +446,14 @@ class DatabaseManager:
             return 0
     
     def close(self):
-        """Close MongoDB connection"""
+        """Close database connection"""
         if self.use_sqlite:
-            # SQLite uses short-lived connections per operation.
+            if getattr(self, "_memory_conn", None) is not None:
+                try:
+                    self._memory_conn.close()
+                except Exception:
+                    pass
+                self._memory_conn = None
             return
 
         if self.client:
@@ -457,11 +479,12 @@ def init_db():
     """Initialize database connection at app startup"""
     global _db_manager, _db_connection_error
     try:
-        # If no MongoDB URL is configured (common in test runs), create
-        # an in-memory SQLite manager so the app startup does not fail.
-        mongodb_url = os.getenv("MONGODB_URL")
+        # If no MongoDB URL is configured, persist locally using SQLite
+        # so records survive across requests and server restarts.
+        mongodb_url = (os.getenv("MONGODB_URL") or "").strip()
         if not mongodb_url:
-            _db_manager = DatabaseManager(db_path=":memory:")
+            sqlite_path = (os.getenv("SQLITE_DB_PATH") or "news_ai_local.db").strip() or "news_ai_local.db"
+            _db_manager = DatabaseManager(db_path=sqlite_path)
         else:
             _db_manager = DatabaseManager()
         _db_connection_error = None

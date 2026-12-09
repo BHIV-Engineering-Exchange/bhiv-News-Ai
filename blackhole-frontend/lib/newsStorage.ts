@@ -1,3 +1,5 @@
+import { bhivFetch } from './bhivFetch'
+
 export interface SavedNewsItem {
   id: string
   title: string
@@ -58,7 +60,7 @@ export function saveScrapedNews(scrapedData: any, url: string): SavedNewsItem | 
       relatedVideos: extractRelatedVideos(scrapedData)
     }
 
-    fetch('/api/scraped-news', {
+    bhivFetch('/api/scraped-news', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newsItem)
@@ -77,7 +79,7 @@ export function saveScrapedNews(scrapedData: any, url: string): SavedNewsItem | 
 
 export async function getSavedNews(): Promise<SavedNewsItem[]> {
   try {
-    const response = await fetch('/api/scraped-news')
+    const response = await bhivFetch('/api/scraped-news')
     const data = await response.json()
     return data.success ? data.data : []
   } catch {
@@ -87,7 +89,7 @@ export async function getSavedNews(): Promise<SavedNewsItem[]> {
 
 export async function removeSavedNews(id: string): Promise<boolean> {
   try {
-    const response = await fetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
+    const response = await bhivFetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
     const data = await response.json()
     return data.success
   } catch {

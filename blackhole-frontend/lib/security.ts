@@ -24,26 +24,7 @@ export interface SecureHeaders {
  * @returns JWT token string or empty string if not available
  */
 export function getJWT(): string {
-    try {
-        // Try environment variable first (for development/testing)
-        const envToken = process.env.NEXT_PUBLIC_JWT_TOKEN
-        if (envToken && envToken !== 'your_jwt_token_here') {
-            return envToken
-        }
-
-        // Fallback to localStorage for dynamic login tokens
-        if (typeof window !== 'undefined') {
-            const storedToken = localStorage.getItem('jwt_token')
-            if (storedToken) {
-                return storedToken
-            }
-        }
-
-        return ''
-    } catch (error) {
-        console.error('Error getting JWT token:', error)
-        return ''
-    }
+    return ''
 }
 
 /**

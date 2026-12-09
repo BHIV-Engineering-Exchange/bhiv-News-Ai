@@ -47,6 +47,13 @@ import uuid
 from runtime.error_response import (RuntimeErrorResponse)
 from runtime.svacs_contract_validator import (SVACSContractValidator)
 from runtime.output_store import (OutputIntegrityError,OutputNotFoundError,OutputStore,OutputStoreError,)
+from auth.bhiv_auth import (
+    get_jwt_secret,
+    get_optional_user,
+    require_auth,
+    require_read_access,
+    require_real_user,
+)
 
 load_dotenv()
 
@@ -63,6 +70,17 @@ if hasattr(sys.stderr, "reconfigure"):
         pass
 
 app = FastAPI(title="Unified Tools API", version="2.0.0")
+
+
+@app.exception_handler(HTTPException)
+async def bhiv_http_exception_handler(request: Request, exc: HTTPException):
+    if isinstance(exc.detail, dict):
+        payload = {
+            **exc.detail,
+            "detail": exc.detail.get("error") or exc.detail.get("message") or exc.detail,
+        }
+        return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 # Uvicorn owns the process handlers; this child logger writes to the same
 # backend terminal without installing a second logging configuration.
 logger = logging.getLogger("uvicorn.error.samachar.ingestion")
@@ -121,22 +139,39 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # Add security headers middleware
 app.add_middleware(SecurityHeadersMiddleware)
 
-# Enhanced CORS middleware for dashboard compatibility
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+# Enhanced CORS middleware with explicit origins for credentialed BHIV Auth cookies
+def _get_allowed_origins() -> List[str]:
+    defaults = [
         "http://localhost:3000",
         "http://localhost:3001",
         "http://localhost:3002",
+        "http://localhost:5173",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:3001",
         "http://127.0.0.1:3002",
-        "https://blackhole-infiverse-frontend.vercel.app",  # Vercel deployment
-        "https://news-ai-frontend.vercel.app",  # Current Vercel frontend URL
-        "https://blackholeinfiverse-project-blackhole-frontend.onrender.com",  # Render frontend (if deployed)
-        "null",  # For file:// origins
-        "*"  # Allow all origins for development
-    ],
+        "http://127.0.0.1:5173",
+        "https://samachar.blackholeinfiverse.com",
+        "https://auth.blackholeinfiverse.com",
+        "https://blackhole-infiverse-frontend.vercel.app",
+        "https://news-ai-frontend.vercel.app",
+        "https://blackholeinfiverse-project-blackhole-frontend.onrender.com",
+    ]
+    configured = os.getenv("ALLOWED_ORIGINS", "")
+    extra = [
+        origin.strip()
+        for origin in configured.split(",")
+        if origin.strip() and origin.strip() not in {"*", "null"}
+    ]
+    merged = []
+    for origin in [*extra, *defaults]:
+        if origin not in merged:
+            merged.append(origin)
+    return merged
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -168,18 +203,17 @@ async def shutdown_db():
 app.add_event_handler("startup", startup_db)
 app.add_event_handler("shutdown", shutdown_db)
 
-# JWT Security Configuration
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+# JWT Security Configuration (shared with BHIV Auth / blackhole_auth)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-# Demo credentials (for production, use proper user management)
+# Legacy local demo credentials (disabled in production; for local test scripts only)
 DEMO_USERS = {
     "demo": "demo123",
     "admin": "admin123"
 }
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
@@ -188,26 +222,14 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=15)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=ALGORITHM)
     return encoded_jwt
 
-def verify_token(credentials: HTTPAuthorizationCredentials = Security(security)):
-    try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired")
-    except Exception as e:
-        raise HTTPException(status_code=401, detail="Invalid token")
+def verify_token(request: Request):
+    return require_real_user(request)
 
-# Optional security middleware for demo purposes
-def optional_security(credentials: Optional[HTTPAuthorizationCredentials] = Security(security)):
-    if credentials:
-        try:
-            return verify_token(credentials)
-        except HTTPException:
-            return None
-    return None
+def optional_security(request: Request):
+    return get_optional_user(request)
 
 # Mount Sankalp data directory for static files (audio, reports)
 try:
@@ -5893,7 +5915,7 @@ async def root():
         }
     }
 
-@app.post("/api/validate-url")
+@app.post("/api/validate-url", dependencies=[Depends(require_real_user)])
 async def validate_url_endpoint(request: Dict[str, Any]):
     """Validate URL before processing"""
     try:
@@ -5918,8 +5940,8 @@ async def validate_url_endpoint(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/scrape")
-async def scrape_endpoint(request: ScrapingRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/scrape", dependencies=[Depends(require_real_user)])
+async def scrape_endpoint(request: ScrapingRequest):
     try:
         result = await ScrapingService.scrape_website(request.url, request.max_pages)
         return UnifiedResponse(
@@ -5947,8 +5969,8 @@ async def scrape_endpoint(request: ScrapingRequest, current_user: dict = Depends
             }
         )
 
-@app.post("/api/summarize")
-async def summarize_endpoint(request: SummarizingRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/summarize", dependencies=[Depends(require_real_user)])
+async def summarize_endpoint(request: SummarizingRequest):
     try:
         result = await SummarizingService.summarize_text(
             request.text,
@@ -5985,7 +6007,7 @@ async def summarize_endpoint(request: SummarizingRequest, current_user: dict = D
             }
         )
 
-@app.post("/api/vet")
+@app.post("/api/vet", dependencies=[Depends(require_real_user)])
 async def vet_endpoint(request: VettingRequest):
     result = await VettingService.vet_content(request.data, request.criteria)
     return UnifiedResponse(
@@ -5995,7 +6017,7 @@ async def vet_endpoint(request: VettingRequest):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/pipeline")
+@app.post("/api/pipeline", dependencies=[Depends(require_real_user)])
 async def pipeline_endpoint(request: Dict[str, Any]):
     url = request.get("url")
     summarize = request.get("summarize", True)
@@ -6009,7 +6031,7 @@ async def pipeline_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/prompt")
+@app.post("/api/prompt", dependencies=[Depends(require_real_user)])
 async def prompt_endpoint(request: PromptRequest):
     result = await PromptService.generate_prompt(request)
 
@@ -6028,7 +6050,7 @@ async def prompt_endpoint(request: PromptRequest):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/video-search")
+@app.post("/api/video-search", dependencies=[Depends(require_real_user)])
 async def video_search_endpoint(request: VideoSearchRequest):
     result = await VideoSearchService.search_videos(
         request.query,
@@ -6042,8 +6064,8 @@ async def video_search_endpoint(request: VideoSearchRequest):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/news-analysis")
-async def news_analysis_endpoint(request: NewsAnalysisRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/news-analysis", dependencies=[Depends(require_real_user)])
+async def news_analysis_endpoint(request: NewsAnalysisRequest):
     try:
         result = await PipelineService.process_news_analysis(
             request.url,
@@ -6076,7 +6098,7 @@ async def news_analysis_endpoint(request: NewsAnalysisRequest, current_user: dic
             }
         )
 
-@app.post("/api/authenticity-check")
+@app.post("/api/authenticity-check", dependencies=[Depends(require_real_user)])
 async def authenticity_check_endpoint(request: Dict[str, Any]):
     content = request.get("content", "")
     title = request.get("title", "")
@@ -6091,7 +6113,7 @@ async def authenticity_check_endpoint(request: Dict[str, Any]):
     )
 
 # New Enhanced Endpoints
-@app.post("/api/comprehensive-news-analysis")
+@app.post("/api/comprehensive-news-analysis", dependencies=[Depends(require_real_user)])
 async def comprehensive_news_analysis_endpoint(request: Dict[str, Any]):
     """Complete news analysis pipeline with all features"""
     url = request.get("url")
@@ -6113,7 +6135,7 @@ async def comprehensive_news_analysis_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/news-summary-enhanced")
+@app.post("/api/news-summary-enhanced", dependencies=[Depends(require_real_user)])
 async def enhanced_news_summary_endpoint(request: Dict[str, Any]):
     """Enhanced news summarization with structured output"""
     article_data = request.get("article_data", {})
@@ -6130,7 +6152,7 @@ async def enhanced_news_summary_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/video-search-enhanced")
+@app.post("/api/video-search-enhanced", dependencies=[Depends(require_real_user)])
 async def enhanced_video_search_endpoint(request: Dict[str, Any]):
     """Enhanced video search with random playback"""
     query = request.get("query")
@@ -6151,7 +6173,7 @@ async def enhanced_video_search_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/random-video")
+@app.post("/api/random-video", dependencies=[Depends(require_real_user)])
 async def random_video_endpoint(request: Dict[str, Any]):
     """Get a random video for immediate playback"""
     query = request.get("query")
@@ -6168,7 +6190,7 @@ async def random_video_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/validate-video")
+@app.post("/api/validate-video", dependencies=[Depends(require_real_user)])
 async def validate_video_endpoint(request: Dict[str, Any]):
     """DISABLED: Always return valid to prevent validation loop"""
     return UnifiedResponse(
@@ -6183,7 +6205,7 @@ async def validate_video_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/video-generation-prompts")
+@app.post("/api/video-generation-prompts", dependencies=[Depends(require_real_user)])
 async def video_generation_prompts_endpoint(request: Dict[str, Any]):
     """Generate AI video creation prompts"""
     news_data = request.get("news_data", {})
@@ -6200,7 +6222,7 @@ async def video_generation_prompts_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/generate-video-prompts")
+@app.post("/api/generate-video-prompts", dependencies=[Depends(require_real_user)])
 async def generate_video_prompts_endpoint(request: Dict[str, Any]):
     """Generate AI-enhanced video creation prompts from scraped news content"""
     news_data = request.get("news_data", {})
@@ -6218,7 +6240,7 @@ async def generate_video_prompts_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.get("/api/video-prompt-status")
+@app.get("/api/video-prompt-status", dependencies=[Depends(require_read_access)])
 async def video_prompt_status_endpoint():
     """Check AI video prompt generation service status"""
     try:
@@ -6295,7 +6317,7 @@ async def video_prompt_status_endpoint():
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/create-video-playlist")
+@app.post("/api/create-video-playlist", dependencies=[Depends(require_real_user)])
 async def create_video_playlist_endpoint(request: Dict[str, Any]):
     """Create video playlists with different arrangements"""
     videos = request.get("videos", [])
@@ -6313,7 +6335,7 @@ async def create_video_playlist_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/unified")
+@app.post("/api/unified", dependencies=[Depends(require_real_user)])
 async def unified_endpoint(request: UnifiedRequest):
     try:
         if request.tool == "scrape":
@@ -6357,7 +6379,7 @@ async def unified_endpoint(request: UnifiedRequest):
         )
 
 # Unified 3-Tool Workflow Endpoint
-@app.post("/api/fast-news-workflow")
+@app.post("/api/fast-news-workflow", dependencies=[Depends(require_real_user)])
 async def fast_news_workflow(request: Dict[str, Any]):
     """Fast, reliable workflow that actually works"""
     try:
@@ -6485,7 +6507,7 @@ async def fast_news_workflow(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/unified-news-workflow")
+@app.post("/api/unified-news-workflow", dependencies=[Depends(require_real_user)])
 async def unified_news_workflow(request: Dict[str, Any]):
     """
     🕳️ Blackhole Infiverse LLP - Unified 3-Tool News Analysis Workflow
@@ -6817,7 +6839,7 @@ async def unified_news_workflow(request: Dict[str, Any]):
         )
 
 # Serve Sankalp export files
-@app.get("/exports/weekly_report.json")
+@app.get("/exports/weekly_report.json", dependencies=[Depends(require_read_access)])
 async def get_weekly_report():
     """Serve the weekly_report.json from sankalp-insight-node/exports"""
     try:
@@ -6837,7 +6859,7 @@ async def get_weekly_report():
         # Return empty structure on error
         return {"items": [], "generated_at": None, "error": str(e)}
 
-@app.get("/exports/sample_integration.json")
+@app.get("/exports/sample_integration.json", dependencies=[Depends(require_read_access)])
 async def get_sample_integration():
     """Serve the sample_integration.json from sankalp-insight-node/exports"""
     try:
@@ -6883,7 +6905,7 @@ from database import get_db, DatabaseManager
 # In-memory storage for scraped news (replace with database in production)
 # scraped_news_db: List[ScrapedNewsItem] = []
 
-@app.get("/api/scraped-news")
+@app.get("/api/scraped-news", dependencies=[Depends(require_read_access)])
 async def get_scraped_news(db: DatabaseManager = Depends(get_db)):
     """Get all scraped news articles"""
     try:
@@ -6900,7 +6922,7 @@ async def get_scraped_news(db: DatabaseManager = Depends(get_db)):
             "data": []
         }
 
-@app.post("/api/scraped-news")
+@app.post("/api/scraped-news", dependencies=[Depends(require_real_user)])
 async def save_scraped_news(item: ScrapedNewsItem, db: DatabaseManager = Depends(get_db)):
     """Save a scraped news article"""
     try:
@@ -6916,7 +6938,7 @@ async def save_scraped_news(item: ScrapedNewsItem, db: DatabaseManager = Depends
             "error": str(e)
         }
 
-@app.delete("/api/scraped-news")
+@app.delete("/api/scraped-news", dependencies=[Depends(require_real_user)])
 async def delete_scraped_news(id: str, db: DatabaseManager = Depends(get_db)):
     """Delete a scraped news article by ID"""
     try:
@@ -7050,7 +7072,7 @@ def _log_ingestion_failure(
 # Samachar -> SVACS Vision Intelligence Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/image")
+@app.post("/api/v1/intelligence/image", dependencies=[Depends(require_real_user)])
 async def ingest_image_intelligence(
     request: Request,
     image: UploadFile = File(...),
@@ -7331,7 +7353,7 @@ async def ingest_image_intelligence(
 # Samachar Manual Intelligence Ingestion Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/manual")
+@app.post("/api/v1/intelligence/manual", dependencies=[Depends(require_real_user)])
 async def ingest_manual_intelligence(
     request: ManualIntelligenceRequest,
     http_request: Request,
@@ -7425,7 +7447,7 @@ async def ingest_manual_intelligence(
 # Samachar Satellite Feed Ingestion Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/satellite")
+@app.post("/api/v1/intelligence/satellite", dependencies=[Depends(require_real_user)])
 async def ingest_satellite_intelligence(
     request: SatelliteIntelligenceRequest,
     http_request: Request,
@@ -7528,11 +7550,21 @@ class LoginRequest(BaseModel):
 
 @app.post("/api/login")
 async def login(request: LoginRequest):
-    """Login endpoint to get JWT token"""
+    """Legacy local demo login endpoint (disabled in production; use BHIV Auth SSO)."""
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+        raise HTTPException(status_code=404, detail="Local login is disabled; use BHIV Auth SSO")
     if request.username in DEMO_USERS and DEMO_USERS[request.username] == request.password:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
-            data={"sub": request.username}, expires_delta=access_token_expires
+            data={
+                "sub": request.username,
+                "user_id": f"local_{request.username}",
+                "email": f"{request.username}@local.dev",
+                "allowedApps": ["samachar"],
+                "isGuest": False,
+                "lifecycle_status": "ACTIVE",
+            },
+            expires_delta=access_token_expires,
         )
         return {
             "access_token": access_token,
@@ -7555,7 +7587,7 @@ def health():
         }
     }
 
-@app.post("/api/ingest", response_model=IngestionResponse)
+@app.post("/api/ingest", response_model=IngestionResponse, dependencies=[Depends(require_real_user)])
 async def ingest_file(file: UploadFile = File(...)):
     """Canonical multimodal ingestion endpoint."""
 
@@ -8039,7 +8071,7 @@ async def ingest_file(file: UploadFile = File(...)):
                 )
 
 
-@app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse)
+@app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse, dependencies=[Depends(require_read_access)])
 async def get_intelligence_by_trace_id(trace_id: str):
     """
     Retrieve canonical intelligence and artifact lineage by trace_id.
