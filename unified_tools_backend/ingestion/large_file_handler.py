@@ -67,25 +67,18 @@ class LargeFileHandler:
         total_size = 0
 
         try:
-            while True:
-                chunk = await upload.read(chunk_size)
+            with temp_file:
+                while True:
+                    chunk = await upload.read(chunk_size)
+                    if not chunk:
+                        break
 
-                if not chunk:
-                    break
+                    total_size += len(chunk)
+                    if total_size > max_size:
+                        raise ValueError(f"File exceeds maximum allowed size of {max_size} bytes")
 
-                total_size += len(chunk)
-
-                if total_size > max_size:
-                    raise ValueError(
-                        f"File exceeds maximum allowed size "
-                        f"of {max_size} bytes"
-                    )
-
-                temp_file.write(chunk)
-
-                sha256.update(chunk)
-
-            temp_file.flush()
+                    temp_file.write(chunk)
+                    sha256.update(chunk)
 
             return StoredUpload(
                 file_path=file_path,
@@ -93,13 +86,11 @@ class LargeFileHandler:
                 sha256=sha256.hexdigest(),
             )
 
-        except Exception:
+        except BaseException:
+            # Close before unlinking partial files on Windows, including on cancellation.
             try:
                 os.unlink(file_path)
             except OSError:
                 pass
 
             raise
-
-        finally:
-            temp_file.close()

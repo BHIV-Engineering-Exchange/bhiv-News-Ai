@@ -11,8 +11,8 @@ class ReplayStore:
     """
     Thread-safe JSON-file-backed replay store for Samachar.
 
-    Maps deterministic input fingerprints to their
-    original canonical intelligence result and persists
+    Maps deterministic input fingerprints within an optional scope
+    to their original canonical intelligence result and persists
     records across process restarts.
     """
 
@@ -20,6 +20,21 @@ class ReplayStore:
     _loaded_path = None
     _lock = Lock()
     _default_path = Path(__file__).resolve().parent.parent / "replay_store.json"
+
+    @staticmethod
+    def _make_key(
+        input_fingerprint: str,
+        scope: tuple[str, ...] = (),
+    ) -> str:
+        if not scope:
+            return input_fingerprint
+        normalized_scope = [str(part) for part in scope]
+        encoded_scope = json.dumps(
+            normalized_scope,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return f"scoped::{encoded_scope}::{input_fingerprint}"
 
     @classmethod
     def _get_store_path(cls) -> Path:
@@ -84,7 +99,9 @@ class ReplayStore:
     @classmethod
     def get(
         cls,
-        input_fingerprint: str
+        input_fingerprint: str,
+        *,
+        scope: tuple[str, ...] = (),
     ):
         """
         Return the previously stored canonical result
@@ -96,9 +113,8 @@ class ReplayStore:
 
         with cls._lock:
             cls._ensure_loaded_locked()
-            record = cls._records.get(
-                input_fingerprint
-            )
+            key = cls._make_key(input_fingerprint, scope)
+            record = cls._records.get(key)
 
             if record is None:
                 return None
@@ -113,6 +129,8 @@ class ReplayStore:
         input_type: str,
         schema_version: str,
         result: dict,
+        *,
+        scope: tuple[str, ...] = (),
     ) -> dict:
         """
         Save the original canonical result.
@@ -138,9 +156,9 @@ class ReplayStore:
 
         with cls._lock:
             cls._ensure_loaded_locked()
-
+            key = cls._make_key(input_fingerprint, scope)
             existing_record = cls._records.get(
-                input_fingerprint
+                key
             )
 
             if existing_record is not None:
@@ -163,9 +181,7 @@ class ReplayStore:
                 "result": copy.deepcopy(result),
             }
 
-            cls._records[
-                input_fingerprint
-            ] = record
+            cls._records[key] = record
 
             cls._persist_locked()
 

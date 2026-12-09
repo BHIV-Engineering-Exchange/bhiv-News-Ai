@@ -85,12 +85,16 @@ class SatelliteIntelligenceService:
             "metadata": clean_metadata,
         }
 
-        serialized_payload = json.dumps(
-            fingerprint_payload,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-        )
+        try:
+            serialized_payload = json.dumps(
+                fingerprint_payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Satellite metadata must contain valid JSON values") from exc
 
         input_fingerprint = (
             "sha256:"
