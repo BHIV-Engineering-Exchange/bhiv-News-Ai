@@ -178,6 +178,10 @@ DEMO_USERS = {
     "demo": "demo123",
     "admin": "admin123"
 }
+DEMO_USER_ROLES = {
+    "demo": "public",
+    "admin": "guptachar",
+}
 
 security = HTTPBearer()
 
@@ -7530,13 +7534,15 @@ async def login(request: LoginRequest):
     """Login endpoint to get JWT token"""
     if request.username in DEMO_USERS and DEMO_USERS[request.username] == request.password:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        role = DEMO_USER_ROLES.get(request.username, "public")
         access_token = create_access_token(
-            data={"sub": request.username}, expires_delta=access_token_expires
+            data={"sub": request.username, "role": role}, expires_delta=access_token_expires
         )
         return {
             "access_token": access_token,
             "token_type": "bearer",
-            "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60
+            "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            "role": role,
         }
     else:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -8190,6 +8196,25 @@ async def get_intelligence_by_trace_id(trace_id: str):
                 source_type="intelligence",
             )
 
+    if is_public_retrieval_blocked(canonical_intelligence, clean_trace_id):
+        append_guptachar_audit_event(
+            actor="public_api",
+            role="public",
+            action="public_retrieve_blocked",
+            outcome="DENIED_403",
+            trace_id=clean_trace_id,
+            detail="restricted_guptachar_record",
+        )
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=403,
+            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+            message="Restricted Guptachar record cannot be accessed via public Samachar retrieval.",
+            stage="retrieval",
+            failed_step="guptachar_boundary_check",
+            source_type="intelligence",
+        )
+
     execution_id = (
         provenance.get("execution_id")
         or (canonical_intelligence.get("execution_id") if isinstance(canonical_intelligence, dict) else None)
@@ -8211,6 +8236,17 @@ async def get_intelligence_by_trace_id(trace_id: str):
         canonical_intelligence=canonical_intelligence,
         bucket_artifact=bucket_artifact,
     )
+
+
+from runtime.guptachar_boundary import (
+    append_guptachar_audit_event,
+    create_guptachar_router,
+    is_public_retrieval_blocked,
+)
+from runtime.quantum_bridge_client import create_quantum_bridge_router
+
+app.include_router(create_guptachar_router(verify_token, ManualIntelligenceService))
+app.include_router(create_quantum_bridge_router())
 
 
 if __name__ == "__main__":
