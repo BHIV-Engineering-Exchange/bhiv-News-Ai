@@ -72,3 +72,19 @@ Record commands, inputs, outputs and commit hash. Keep test fixtures and product
 ## 6. Result
 
 **Suite status: 80 passed / 5 failed / 2 warnings.** This is a partial test pass, not a clean build. The five failures are documented above. Classical components are present in source, but an end-to-end quantum-independent run remains unverified.
+
+
+## Latest validation run ? 10 December 2026
+
+Command: `python -m pytest unified_tools_backend/tests -q`
+
+Result: **71 passed, 5 failed, 2 warnings in 24.32s.**
+
+Failure classification:
+1. `test_comprehensive_news_analysis_endpoint`: test expects top-level response fields, while the endpoint returns a UnifiedResponse envelope containing `data`. Contract confirmation is required.
+2. `test_bucket_retries_stale_parent_hash`: test expects a retry and refreshed parent hash, while current implementation performs one POST and does not retry. Owner confirmation is required.
+3. `test_vision_intelligence_service`: blocked by missing `VISION_RUNTIME_URL`.
+4. `test_vision_intelligence_replay_preserves_canonical_provenance`: test does not provide the required `execution_context`.
+5. `test_vision_runtime`: blocked by missing `VISION_RUNTIME_URL`.
+
+The two Vision Runtime-dependent tests cannot establish end-to-end image processing without the external runtime configuration and service.

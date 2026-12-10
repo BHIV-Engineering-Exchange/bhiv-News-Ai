@@ -85,3 +85,13 @@ File: `sankalp-insight-node/exports/weekly_report.json`
 ## 6. Result
 
 **Structural validation of the 10-row CSV: passed for the checks listed above.** Dataset provenance, semantic correctness, score validity and full CSV/JSON equivalence are still open.
+
+
+## CSV and JSON comparison update
+
+The weekly report CSV and JSON exports each contain 10 records. All 10 IDs match. Two title-field differences were found:
+
+- `https://www.bbc.co.uk/news/articles/cy4zejgz3z9o#0`: CSV has `ineast  but`; JSON has `in east, but`.
+- `https://www.bbc.co.uk/news/articles/czezydp4l97o#0`: CSV has `270 000`; JSON has `270,000`.
+
+No IDs were missing from either export. The cause and authoritative version of these title differences remain unverified.

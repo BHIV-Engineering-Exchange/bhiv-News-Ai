@@ -101,3 +101,12 @@ The docstring's phase ordering differs from the execution order: schema validati
 ## 5. Result
 
 **Source review completed for the listed excerpts.** The repository shows several useful classical components, but integration and production execution remain unverified. Do not present this preliminary map as a fully proven end-to-end architecture.
+
+
+## Vision route verification update ? 10 December 2026
+
+Source inspection verified that the production image route creates an execution ID (`EXEC-...`) and trace ID (`SAM-...`), builds an execution context, and passes that context to `VisionIntelligenceService.process()`.
+
+The service requires `execution_context`. Its runtime client also requires `VISION_RUNTIME_URL`. The repository `.env.example` contains a localhost example, but no local `.env` or running runtime was verified. Therefore image processing has not been demonstrated end-to-end.
+
+This limitation does not establish that the classical text pipeline is unavailable; it applies to the external Vision Runtime path.

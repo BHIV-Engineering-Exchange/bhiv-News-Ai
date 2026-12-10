@@ -114,3 +114,18 @@ If the CSV and JSON use different field names or intended transformations, docum
 ## 6. Result
 
 **10/10 IDs overlap.** Full input/output equivalence is not yet established. Attach the script output after running it and review any mismatches before declaring the export consistent.
+
+
+## CSV/JSON export comparison update
+
+- CSV records: 10
+- JSON records: 10
+- Matching IDs: 10
+- IDs missing from either export: 0
+- Title mismatches: 2
+
+The mismatches are:
+1. BBC article `cy4zejgz3z9o#0`: spacing and punctuation differ between CSV and JSON.
+2. BBC article `czezydp4l97o#0`: `270 000` in CSV versus `270,000` in JSON.
+
+The source of the differences has not been established; neither export is assumed to be authoritative.
