@@ -27,13 +27,18 @@ jobs:
           if [ -f "News-Ai-main/requirements.txt" ]; then pip install -r News-Ai-main/requirements.txt || true; fi
           pip install pytest requests
 
-      - name: Run unit tests (News-Ai-main)
-        working-directory: News-Ai-main
+      - name: Run root query and contract tests
         run: |
-          python -m pytest tests -q
+          if [ -d "News-Ai-main/tests" ]; then
+            python -m pytest News-Ai-main/tests -q
+          else
+            echo "News-Ai-main/tests gitlink not present; running intelligence_query contract tests"
+            python -m pytest intelligence_query/test_query_contract.py -q
+            python intelligence_query/validate_query_outputs.py
+          fi
 
   test-unified-backend:
-    name: Run unified_tools_backend tests (allowed to fail)
+    name: Run unified_tools_backend tests
     runs-on: ubuntu-latest
     needs: test-task2
     outputs:
@@ -49,14 +54,25 @@ jobs:
       - name: Install backend deps
         run: |
           python -m pip install --upgrade pip
-          if [ -f "News-ai-master/unified_tools_backend/requirements.txt" ]; then pip install -r News-ai-master/unified_tools_backend/requirements.txt || true; fi
-          pip install pytest requests httpx
+          if [ -f "unified_tools_backend/requirements.txt" ]; then pip install -r unified_tools_backend/requirements.txt || true; fi
+          pip install pytest requests httpx pyjwt python-multipart fastapi pydantic pypdf
 
-      - name: Run backend tests (allowed failure)
-        working-directory: News-ai-master/unified_tools_backend
-        continue-on-error: true
+      - name: Run backend contract, Guptachar, and Quantum Bridge tests
+        working-directory: unified_tools_backend
         run: |
-          python -m pytest tests -q || true
+          python -m pytest -q \
+            tests/test_guptachar_boundary.py \
+            tests/test_quantum_bridge.py \
+            tests/test_convergence_boundaries.py \
+            tests/test_intelligence_http_contract.py \
+            tests/test_output_store.py \
+            tests/test_manual_intelligence_service.py \
+            tests/test_replay_store.py \
+            tests/test_satellite_intelligence_service.py \
+            tests/test_svacs_contract_gate.py \
+            tests/test_svacs_contract_validator.py \
+            tests/test_svacs_intelligence_mapper.py \
+            tests/test_error_response.py
 
   notify:
     name: Notify (Slack if configured)
