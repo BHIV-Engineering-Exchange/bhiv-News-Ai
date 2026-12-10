@@ -129,3 +129,17 @@ The mismatches are:
 2. BBC article `czezydp4l97o#0`: `270 000` in CSV versus `270,000` in JSON.
 
 The source of the differences has not been established; neither export is assumed to be authoritative.
+
+## Classical text pipeline smoke-test comparison
+
+Controlled input: sample Microsoft AI research article.
+
+Observed output:
+- Technology classification with Business as secondary category.
+- Four matched keywords.
+- No extracted names or organizations.
+- Publication date returned as December 10, 2026.
+- Empty evidence object.
+- Confidence score: 57.0.
+
+The service returned all expected output sections and a successful processing trace. Entity extraction and evidence completeness require further validation.

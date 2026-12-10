@@ -88,3 +88,26 @@ Failure classification:
 5. `test_vision_runtime`: blocked by missing `VISION_RUNTIME_URL`.
 
 The two Vision Runtime-dependent tests cannot establish end-to-end image processing without the external runtime configuration and service.
+
+## Classical text pipeline smoke test — 10 December 2026
+
+Evidence file: `classical_text_pipeline_smoke_test.txt`
+
+A controlled sample article was processed using `NewsIntelligenceService.process()`.
+
+Result: SUCCESS. All expected output sections were returned.
+
+- Primary classification: Technology
+- Secondary classification: Business
+- Classification confidence: 0.95
+- Matched keywords: artificial intelligence, ai, machine learning, microsoft
+- Confidence engine score: 57.0
+- Processing trace: SUCCESS
+- Total reported processing time: 0.51 seconds
+
+Limitations observed:
+- Entity extraction returned empty names and organizations.
+- Evidence generation returned an empty object.
+- No real production dataset was used for this smoke test.
+
+This verifies execution of the classical text-processing service with a controlled input. It does not establish production-data accuracy or complete end-to-end ingestion.
