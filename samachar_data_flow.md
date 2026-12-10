@@ -1,9 +1,9 @@
 # Samachar Data Flow — Sprint 2 Validation
 
-**Owner:** Tanishka Rajkiran Vinodiya  
-**Repository:** `BHIV-Engineering-Exchange/bhiv-News-Ai`  
-**Branch:** `tanishka/samachar-validation`  
-**Reviewed commit:** `b0933a1`  
+**Owner:** Tanishka Rajkiran Vinodiya
+**Repository:** `BHIV-Engineering-Exchange/bhiv-News-Ai`
+**Branch:** `tanishka/samachar-validation`
+**Reviewed commit:** `b0933a1`
 **Status:** Preliminary source review; end-to-end wiring is not yet proven.
 
 ## 1. Scope and evidence boundary
@@ -110,3 +110,24 @@ Source inspection verified that the production image route creates an execution 
 The service requires `execution_context`. Its runtime client also requires `VISION_RUNTIME_URL`. The repository `.env.example` contains a localhost example, but no local `.env` or running runtime was verified. Therefore image processing has not been demonstrated end-to-end.
 
 This limitation does not establish that the classical text pipeline is unavailable; it applies to the external Vision Runtime path.
+
+## Frontend response and article-body retention investigation — 10 December 2026
+
+Source files reviewed:
+- `unified_tools_backend/main.py`
+- `blackhole-frontend/lib/api.ts`
+- `blackhole-frontend/app/analyze/AnalyzeClient.tsx`
+- `blackhole-frontend/lib/newsStorage.ts`
+- `blackhole-frontend/app/api/scraped-news/route.ts`
+- `blackhole-frontend/prisma/schema.prisma`
+
+Findings:
+1. The unified backend uses the full scraped article content internally for vetting, summarization and related processing.
+2. The final `workflow_result.scraped_data` object contains title, content length, author, date and category, rather than the original article body.
+3. The frontend `mapToWorkflowResult()` function reconstructs `scraped_data` using title, content_length, author and date. It does not retain a content field.
+4. `AnalyzeClient.tsx` passes the mapped result to React state. Its inspected analysis handler does not call `saveScrapedNews()`.
+5. `saveScrapedNews()` exists in `lib/newsStorage.ts`, but the repository-wide TypeScript search found only its function definition, not an invocation.
+6. The scraped-news API route accepts the supplied `scrapedData` JSON and passes it to Prisma. The Prisma field is `Json?`; no explicit body truncation was identified in this storage layer.
+
+Conclusion:
+The reviewed analysis response does not preserve the original article body in its final workflow result. However, the exact persistence path that produced the BBC record has not been established. Do not attribute the stored record's missing body to a specific frontend caller without further evidence.
