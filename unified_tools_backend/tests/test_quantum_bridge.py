@@ -14,12 +14,24 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app
+from runtime.output_store import OutputStore
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
     monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(tmp_path))
     return TestClient(app)
+
+
+def _store_public_record(trace_id):
+    OutputStore().write_result(
+        {
+            "trace_id": trace_id,
+            "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        },
+        execution_id="test",
+        input_fingerprint="sha256:test",
+    )
 
 
 def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
@@ -55,6 +67,7 @@ def test_quantum_bridge_unsupported_workload_remains_classical_only(client: Test
 
 
 def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClient, monkeypatch):
+    _store_public_record("SAM-QB-FB-001")
     def fake_post(*args, **kwargs):
         raise requests.ConnectionError("QCG offline")
 
@@ -81,6 +94,7 @@ def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClie
 
 
 def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(client: TestClient, monkeypatch):
+    _store_public_record("SAM-QB-BLK-001")
     def fake_post(*args, **kwargs):
         raise requests.ConnectionError("QCG offline")
 
@@ -98,3 +112,17 @@ def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(clien
     assert resp.status_code == 503
     body = resp.json()
     assert body["execution_state"] == "BLOCKED"
+
+
+def test_quantum_bridge_requires_stored_public_classification(client: TestClient, monkeypatch):
+    def unexpected_post(*args, **kwargs):
+        pytest.fail("Unverified intelligence must stay local")
+
+    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
+    response = client.post("/api/v1/intelligence/quantum-bridge", json={
+        "trace_id": "SAM-MISSING",
+        "num_nodes": 2,
+        "edges": [{"u": 0, "v": 1}],
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+    })
+    assert response.status_code == 403

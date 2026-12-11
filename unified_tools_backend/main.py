@@ -84,7 +84,8 @@ INGESTION_LOG_PATHS = {
 # Security Headers Middleware
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        request_id = request.headers.get("X-Request-ID") or f"SAM-REQ-{uuid.uuid4()}"
+        supplied_id = request.headers.get("X-Request-ID", "")
+        request_id = supplied_id if re.fullmatch(r"SAM-REQ-[0-9a-fA-F-]{36}", supplied_id) else f"SAM-REQ-{uuid.uuid4()}"
         request.state.request_id = request_id
         started_at = time.perf_counter()
         response = await call_next(request)
@@ -173,15 +174,7 @@ SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-# Demo credentials (for production, use proper user management)
-DEMO_USERS = {
-    "demo": "demo123",
-    "admin": "admin123"
-}
-DEMO_USER_ROLES = {
-    "demo": "public",
-    "admin": "guptachar",
-}
+DEMO_USERS = {"demo": "demo123"}
 
 security = HTTPBearer()
 
@@ -7199,6 +7192,9 @@ async def ingest_image_intelligence(
             )
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             bucket_client = BucketClient()
             bucket_response = (
                 bucket_client.store_artifact(canonical_intelligence))
@@ -7532,17 +7528,18 @@ class LoginRequest(BaseModel):
 @app.post("/api/login")
 async def login(request: LoginRequest):
     """Login endpoint to get JWT token"""
+    if os.getenv("SAMACHAR_ENABLE_DEMO_LOGIN", "").lower() != "true":
+        raise HTTPException(status_code=404, detail="Demo login is disabled")
     if request.username in DEMO_USERS and DEMO_USERS[request.username] == request.password:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        role = DEMO_USER_ROLES.get(request.username, "public")
         access_token = create_access_token(
-            data={"sub": request.username, "role": role}, expires_delta=access_token_expires
+            data={"sub": request.username, "role": "public"}, expires_delta=access_token_expires
         )
         return {
             "access_token": access_token,
             "token_type": "bearer",
             "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-            "role": role,
+            "role": "public",
         }
     else:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -7942,6 +7939,9 @@ async def ingest_file(file: UploadFile = File(...)):
         output_manifest = None
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             output_manifest = OutputStore().write_result(
                 canonical_intelligence=canonical_intelligence,
                 execution_id=execution_id,
@@ -8045,7 +8045,7 @@ async def ingest_file(file: UploadFile = File(...)):
 
 
 @app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse)
-async def get_intelligence_by_trace_id(trace_id: str):
+async def get_intelligence_by_trace_id(trace_id: str, request: Request = None):
     """
     Retrieve canonical intelligence and artifact lineage by trace_id.
     """
@@ -8062,6 +8062,34 @@ async def get_intelligence_by_trace_id(trace_id: str):
 
     clean_trace_id = trace_id.strip()
 
+    def deny_public_read():
+        append_guptachar_audit_event(
+            actor="public_api",
+            role="public",
+            action="public_retrieve_blocked",
+            outcome="DENIED_403",
+            trace_id=clean_trace_id,
+            request_id=request.state.request_id if request is not None else "",
+        )
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=403,
+            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+            message="Record is unavailable through public Samachar retrieval.",
+            stage="retrieval",
+            failed_step="guptachar_boundary_check",
+            source_type="intelligence",
+        )
+
+    if not OutputStore.TRACE_ID_PATTERN.fullmatch(clean_trace_id):
+        return _governed_error_response(
+            trace_id="UNKNOWN", status_code=400, error_code="INVALID_TRACE_ID",
+            message="Invalid trace ID.", stage="retrieval",
+            failed_step="trace_id_validation", source_type="intelligence",
+        )
+    if clean_trace_id.upper().startswith("GUP-"):
+        return deny_public_read()
+
     try:
         bucket_client = BucketClient()
         artifact_data = bucket_client.get_artifact(clean_trace_id)
@@ -8076,7 +8104,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
             trace_id=clean_trace_id,
             status_code=500,
             error_code="RETRIEVAL_ERROR",
-            message=f"Failed to retrieve intelligence: {str(e)}",
+            message="Unable to retrieve intelligence from storage.",
             stage="retrieval",
             failed_step="bucket_client_get_artifact",
             source_type="intelligence",
@@ -8138,7 +8166,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=503,
                     error_code="STORAGE_INCOMPLETE",
-                    message=str(e),
+                    message="Intelligence output is not available in storage.",
                     stage="retrieval",
                     failed_step="output_store_read_by_trace_id",
                     source_type="intelligence",
@@ -8148,7 +8176,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=500,
                     error_code="INTELLIGENCE_INTEGRITY_ERROR",
-                    message=str(e),
+                    message="Intelligence output failed storage verification.",
                     stage="retrieval",
                     failed_step="output_store_integrity_verification",
                     source_type="intelligence",
@@ -8197,23 +8225,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
             )
 
     if is_public_retrieval_blocked(canonical_intelligence, clean_trace_id):
-        append_guptachar_audit_event(
-            actor="public_api",
-            role="public",
-            action="public_retrieve_blocked",
-            outcome="DENIED_403",
-            trace_id=clean_trace_id,
-            detail="restricted_guptachar_record",
-        )
-        return _governed_error_response(
-            trace_id=clean_trace_id,
-            status_code=403,
-            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
-            message="Restricted Guptachar record cannot be accessed via public Samachar retrieval.",
-            stage="retrieval",
-            failed_step="guptachar_boundary_check",
-            source_type="intelligence",
-        )
+        return deny_public_read()
 
     execution_id = (
         provenance.get("execution_id")
