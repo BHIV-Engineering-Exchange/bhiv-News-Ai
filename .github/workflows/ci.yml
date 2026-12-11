@@ -55,7 +55,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ -f "unified_tools_backend/requirements.txt" ]; then pip install -r unified_tools_backend/requirements.txt || true; fi
-          pip install pytest requests httpx pyjwt python-multipart fastapi pydantic pypdf
+          pip install pytest requests httpx 'PyJWT[crypto]' python-multipart fastapi pydantic pypdf
 
       - name: Run backend contract, Guptachar, and Quantum Bridge tests
         working-directory: unified_tools_backend

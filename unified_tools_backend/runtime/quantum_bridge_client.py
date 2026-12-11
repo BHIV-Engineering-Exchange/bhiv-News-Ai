@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from runtime.guptachar_boundary import is_public_retrieval_blocked
-from runtime.output_store import OutputStore
+from runtime.output_store import OutputStore, OutputStoreError
 
 BRIDGE_SCHEMA_VERSION = "1.0.0"
 SUPPORTED_WORKLOAD_TYPE = "signal_correlation_maxcut"
@@ -130,8 +130,10 @@ def execute_quantum_bridge(
     trace_id = (req.trace_id or f"SAM-QB-{uuid.uuid4().hex[:12]}").strip()
 
     # 1. Guptachar data boundary check: NEVER export restricted records to QCG
-    probe_record = {"classification": req.classification} if req.classification else {}
-    if is_public_retrieval_blocked(probe_record, trace_id):
+    if trace_id.upper().startswith("GUP-") or (
+        req.classification is not None
+        and is_public_retrieval_blocked({"classification": req.classification}, trace_id)
+    ):
         return 403, {
             "status": "BLOCKED",
             "execution_state": "BLOCKED",
@@ -151,6 +153,18 @@ def execute_quantum_bridge(
             "backend_identity": None,
             "is_simulator": False,
             "is_live_hardware": False,
+        }
+
+    try:
+        stored_record, _ = OutputStore().read_by_trace_id(trace_id)
+    except (OutputStoreError, OSError):
+        stored_record = None
+    if is_public_retrieval_blocked(stored_record, trace_id):
+        return 403, {
+            "status": "BLOCKED",
+            "execution_state": "BLOCKED",
+            "trace_id": trace_id,
+            "reason": "Quantum Bridge requires a verified public Samachar record",
         }
 
     assert req.num_nodes is not None

@@ -13,24 +13,27 @@ import hashlib
 import importlib.util
 import json
 import os
-import sys
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Security
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
-from runtime.output_store import OutputIntegrityError, OutputNotFoundError, OutputStore
+from runtime.output_store import OutputNotFoundError, OutputStore, OutputStoreError
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _BACKEND_DIR.parent
 _QUERY_ENGINE_PATH = _REPO_ROOT / "intelligence_query" / "query_engine.py"
 _DEFAULT_DATA_DIR = _REPO_ROOT / "intelligence_query" / "data"
 
-ALLOWED_GUPTACHAR_ROLES = {"guptachar", "admin"}
+READ_ANY = "guptachar:read:any"
 
 
 def _load_query_engine():
@@ -62,7 +65,7 @@ def _normalize_bool(value: Any) -> Optional[bool]:
 
 
 def _to_int(value: Any) -> Optional[int]:
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
     try:
         return int(value)
@@ -79,13 +82,21 @@ def classify_intelligence_record(record: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(record, dict):
         return {"route": "guptachar", "sensitivity_level": "restricted", "is_sensitive": True, "reason": "invalid_record"}
 
-    meta = record.get("classification") if isinstance(record.get("classification"), dict) else record
+    nested = record.get("classification")
+    if "classification" in record and not isinstance(nested, dict):
+        return {"route": "guptachar", "sensitivity_level": "restricted", "is_sensitive": True, "reason": "invalid_classification"}
+    meta = nested if isinstance(nested, dict) else record
     explicit_route = str(meta.get("route") or "").strip().lower()
     sensitivity_level = str(meta.get("sensitivity_level") or "").strip().lower()
     is_sensitive = _normalize_bool(meta.get("is_sensitive"))
     truth_level = _to_int(meta.get("truth_level"))
 
-    if explicit_route == "guptachar" or sensitivity_level == "restricted" or is_sensitive is True:
+    outer_restricted = (
+        str(record.get("route") or "").strip().lower() == "guptachar"
+        or str(record.get("sensitivity_level") or "").strip().lower() == "restricted"
+        or _normalize_bool(record.get("is_sensitive")) is True
+    )
+    if outer_restricted or explicit_route == "guptachar" or sensitivity_level == "restricted" or is_sensitive is True:
         return {
             "route": "guptachar",
             "sensitivity_level": "restricted",
@@ -95,7 +106,15 @@ def classify_intelligence_record(record: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     # Fail closed on missing or invalid classification metadata
-    if is_sensitive is None or truth_level is None or truth_level <= 1:
+    explicit_public = (
+        explicit_route == "samachar" and sensitivity_level == "public"
+        and is_sensitive is False and "truth_level" not in meta
+    )
+    if (
+        explicit_route not in ("", "samachar")
+        or sensitivity_level not in ("", "public")
+        or (not explicit_public and (is_sensitive is None or truth_level not in (2, 3, 4)))
+    ):
         return {
             "route": "guptachar",
             "sensitivity_level": "restricted",
@@ -118,22 +137,57 @@ def is_restricted_record(record: Dict[str, Any]) -> bool:
 
 
 def is_public_retrieval_blocked(record: Optional[Dict[str, Any]], trace_id: str) -> bool:
-    """
-    Enforce public retrieval boundary on GET /api/intelligence/{trace_id}.
-    Blocks any GUP-* trace, any record with restricted/guptachar/sensitive/low-truth
-    classification, or any record with malformed classification metadata, while
-    preserving backward compatibility for legacy unlabelled SAM-* fixtures.
-    """
-    if trace_id.upper().startswith("GUP-"):
-        return True
-    if not isinstance(record, dict):
-        return False
-    has_classification = any(
-        k in record for k in ("classification", "is_sensitive", "sensitivity_level", "route", "truth_level")
+    """Require a public classification before exposing a stored record."""
+    return trace_id.upper().startswith("GUP-") or is_restricted_record(record)
+
+
+def _registry_directory(registry: str, setting: str, data_dir: Optional[str]) -> str:
+    allowed = {name.strip() for name in os.getenv(setting, "demo").split(",")}
+    if registry not in allowed or not re.fullmatch(r"[A-Za-z0-9_-]+", registry):
+        raise HTTPException(status_code=400, detail="Unknown intelligence registry")
+    directory = Path(data_dir or os.getenv("INTELLIGENCE_QUERY_DATA_DIR") or _DEFAULT_DATA_DIR).resolve()
+    for suffix in ("_intel_events.json", "_signals.json"):
+        if (directory / f"{registry}{suffix}").resolve().parent != directory:
+            raise HTTPException(status_code=400, detail="Unknown intelligence registry")
+    return str(directory)
+
+
+def _restricted_store() -> OutputStore:
+    return OutputStore(str(OutputStore().root / "guptachar"))
+
+
+def _may_read_record(record: Dict[str, Any], principal: Dict[str, Any]) -> bool:
+    classification = record.get("classification")
+    return (
+        isinstance(classification, dict)
+        and classification.get("route") == "guptachar"
+        and classification.get("sensitivity_level") == "restricted"
+        and classification.get("is_sensitive") is True
+        and (classification.get("ingested_by") == principal["sub"] or READ_ANY in principal["permissions"])
     )
-    if not has_classification:
-        return False
-    return is_restricted_record(record)
+
+
+def _persisted_query_rows(principal: Dict[str, Any]) -> List[Dict[str, Any]]:
+    rows = []
+    store = _restricted_store()
+    for path in store.intelligence_root.glob("*/manifest.json"):
+        try:
+            record, _ = store.read_by_trace_id(path.parent.name)
+        except OutputNotFoundError:
+            continue
+        if not _may_read_record(record, principal):
+            continue
+        classification = record["classification"]
+        rows.append({
+            "event_id": record["trace_id"],
+            "geo": classification.get("geo") or "unspecified",
+            "timestamp": record["timestamp"],
+            "truth_level": classification["truth_level"],
+            "conflict_flag": False,
+            "signal_type": "info",
+            "is_sensitive": True,
+        })
+    return rows
 
 
 def project_public_query_response(
@@ -147,7 +201,7 @@ def project_public_query_response(
     Restricted ('guptachar') and malformed records are stripped BEFORE
     results, signals, and summary are constructed.
     """
-    base_dir = data_dir or os.getenv("INTELLIGENCE_QUERY_DATA_DIR") or str(_DEFAULT_DATA_DIR)
+    base_dir = _registry_directory(registry, "INTELLIGENCE_QUERY_PUBLIC_REGISTRIES", data_dir)
     events = _QUERY_ENGINE.load_intel_events(registry=registry, base_dir=base_dir)
     signals = _QUERY_ENGINE.load_signals(registry=registry, base_dir=base_dir)
     joined = _QUERY_ENGINE.join_events_signals(events, signals)
@@ -169,12 +223,13 @@ def execute_guptachar_query(
     registry: str = "demo",
     data_dir: Optional[str] = None,
     restricted_only: bool = False,
+    principal: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Authorized query path returning restricted (or mixed) routed records."""
-    base_dir = data_dir or os.getenv("INTELLIGENCE_QUERY_DATA_DIR") or str(_DEFAULT_DATA_DIR)
+    base_dir = _registry_directory(registry, "INTELLIGENCE_QUERY_RESTRICTED_REGISTRIES", data_dir)
     events = _QUERY_ENGINE.load_intel_events(registry=registry, base_dir=base_dir)
     signals = _QUERY_ENGINE.load_signals(registry=registry, base_dir=base_dir)
-    joined = _QUERY_ENGINE.join_events_signals(events, signals)
+    joined = _QUERY_ENGINE.join_events_signals(events, signals) + _persisted_query_rows(principal)
     filtered = _QUERY_ENGINE.filter_events(
         joined,
         geo=query.get("geo"),
@@ -200,6 +255,7 @@ def append_guptachar_audit_event(
     action: str,
     outcome: str,
     trace_id: str = "",
+    request_id: str = "",
     detail: str = "",
 ) -> Dict[str, Any]:
     store = OutputStore()
@@ -211,11 +267,14 @@ def append_guptachar_audit_event(
         "role": role,
         "action": action,
         "trace_id": trace_id,
+        "request_id": request_id,
         "outcome": outcome,
         "detail": detail,
     }
     with open(audit_path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     return entry
 
 
@@ -243,43 +302,83 @@ class GuptacharIngestRequest(BaseModel):
     is_sensitive: bool = Field(default=True)
 
 
+class GuptacharAuditRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if not self.path.startswith("/api/v1/guptachar/"):
+            return handler
+
+        async def audited(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                errors = [{"loc": error["loc"], "type": error["type"]} for error in exc.errors()]
+                error = HTTPException(status_code=422, detail=errors)
+            except HTTPException as exc:
+                error = exc
+            except (OutputStoreError, OSError):
+                error = HTTPException(status_code=500, detail="Intelligence storage unavailable")
+            principal = getattr(request.state, "guptachar_principal", {})
+            trace_id = request.path_params.get("trace_id", "")
+            append_guptachar_audit_event(
+                actor=principal.get("sub", "anonymous"),
+                role=principal.get("role", "none"),
+                action=self.name,
+                outcome=f"DENIED_{error.status_code}",
+                trace_id=trace_id if OutputStore.TRACE_ID_PATTERN.fullmatch(trace_id) else "",
+                request_id=getattr(request.state, "request_id", ""),
+            )
+            raise error
+
+        return audited
+
+
+def _verify_issuer_token(token: str) -> Optional[Dict[str, Any]]:
+    key = os.getenv("GUPTACHAR_JWT_PUBLIC_KEY", "").replace("\\n", "\n")
+    issuer = os.getenv("GUPTACHAR_JWT_ISSUER")
+    audience = os.getenv("GUPTACHAR_JWT_AUDIENCE")
+    if not (key and issuer and audience):
+        return None
+    try:
+        claims = jwt.decode(
+            token, key, algorithms=["RS256"], issuer=issuer, audience=audience,
+            options={"require": ["exp", "iss", "aud", "sub"]},
+        )
+    except (jwt.PyJWTError, ValueError):
+        return None
+    actor = claims["sub"]
+    if not isinstance(actor, str) or not actor.strip() or len(actor) > 256:
+        return None
+    permissions = claims.get("permissions")
+    claims["permissions"] = permissions if isinstance(permissions, list) else []
+    claims["role"] = "guptachar"
+    return claims
+
+
 def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
-    router = APIRouter(tags=["Samachar & Guptachar Intelligence"])
+    router = APIRouter(tags=["Samachar & Guptachar Intelligence"], route_class=GuptacharAuditRoute)
     bearer_scheme = HTTPBearer(auto_error=False)
 
-    def require_guptachar_auth(
-        credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-    ) -> Dict[str, Any]:
-        if credentials is None or not credentials.credentials:
-            append_guptachar_audit_event(
-                actor="anonymous",
-                role="none",
-                action="auth_check",
-                outcome="DENIED_401",
-                detail="missing_bearer_token",
-            )
-            raise HTTPException(status_code=401, detail="Authentication required for Guptachar access")
+    def require_permission(permission: str):
+        def authorize(
+            request: Request,
+            credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+        ) -> Dict[str, Any]:
+            if not credentials:
+                raise HTTPException(status_code=401, detail="Authentication required for Guptachar access")
+            claims = _verify_issuer_token(credentials.credentials)
+            if claims is None:
+                local = verify_token_fn(credentials)
+                claims = {"sub": local.get("sub", "unknown"), "role": "public", "permissions": []}
+            request.state.guptachar_principal = claims
+            if permission not in claims["permissions"]:
+                raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
+            return claims
 
-        claims = verify_token_fn(credentials)
-        role = str(claims.get("role") or "").strip().lower()
-        actor = str(claims.get("sub") or "unknown")
-        if role not in ALLOWED_GUPTACHAR_ROLES:
-            append_guptachar_audit_event(
-                actor=actor,
-                role=role or "public",
-                action="auth_check",
-                outcome="DENIED_403",
-                detail="insufficient_role_for_guptachar",
-            )
-            raise HTTPException(
-                status_code=403,
-                detail="Forbidden: Guptachar clearance role required",
-            )
-        return claims
+        return authorize
 
     @router.post("/api/v1/intelligence/query")
     async def public_samachar_query(req: IntelligenceQueryRequest):
-        """Public Samachar query: server-enforced public_only projection."""
         query = req.model_dump(exclude={"registry", "restricted_only"}, exclude_none=True)
         resp = project_public_query_response(query=query, registry=req.registry)
         resp["access_scope"] = "public_samachar_only"
@@ -292,7 +391,6 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
         truth_level: Optional[int] = Query(default=None),
         registry: str = Query(default="demo"),
     ):
-        """Public Samachar GET query: server-enforced public_only projection."""
         query = {
             k: v
             for k, v in {"geo": geo, "event_type": event_type, "truth_level": truth_level}.items()
@@ -305,19 +403,22 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
     @router.post("/api/v1/guptachar/ingest")
     async def guptachar_restricted_ingest(
         req: GuptacharIngestRequest,
-        principal: Dict[str, Any] = Depends(require_guptachar_auth),
+        request: Request,
+        principal: Dict[str, Any] = Depends(require_permission("guptachar:ingest")),
     ):
-        """Authorized Guptachar restricted ingestion (classical pipeline, durable OutputStore)."""
-        actor = str(principal.get("sub") or "unknown")
-        role = str(principal.get("role") or "guptachar")
-        service = manual_service_cls()
-        scoped_source = f"guptachar:{actor}:{req.source_name}"
-        canonical = service.process(
+        actor = principal["sub"]
+        role = principal["role"]
+        if not req.text.strip():
+            raise HTTPException(status_code=422, detail="Restricted intake text is required")
+        canonical = manual_service_cls().process(
             content=req.text,
-            source=scoped_source,
+            source=req.source_name,
+            access_scope=("guptachar", actor, req.source_type, str(req.truth_level), req.geo or ""),
         )
-        trace_id = canonical.get("trace_id") or f"GUP-{uuid.uuid4().hex[:12]}"
+        trace_id = f"GUP-{uuid.uuid4()}"
         canonical["trace_id"] = trace_id
+        if canonical.get("replay", {}).get("status") == "MISS":
+            canonical["replay"]["original_trace_id"] = trace_id
         canonical["classification"] = {
             "route": "guptachar",
             "sensitivity_level": "restricted",
@@ -328,12 +429,11 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
         }
         canonical["execution_domain"] = "CLASSICAL_INTELLIGENCE"
 
-        execution_id = f"exec-gup-{uuid.uuid4().hex[:12]}"
-        input_fp = canonical.get("input_fingerprint") or (
-            f"sha256:{hashlib.sha256(req.text.encode('utf-8')).hexdigest()}"
+        execution_id = f"exec-{trace_id.lower()}"
+        input_fp = canonical.get("provenance", {}).get("input_fingerprint") or (
+            f"sha256:{hashlib.sha256(req.text.strip().encode('utf-8')).hexdigest()}"
         )
-        store = OutputStore()
-        manifest = store.write_result(
+        manifest = _restricted_store().write_result(
             canonical_intelligence=canonical,
             execution_id=execution_id,
             input_fingerprint=input_fp,
@@ -344,7 +444,7 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
             action="guptachar_ingest",
             outcome="ALLOWED",
             trace_id=trace_id,
-            detail=f"truth_level={req.truth_level}",
+            request_id=request.state.request_id,
         )
         return {
             "status": "SUCCESS",
@@ -360,69 +460,57 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
     @router.post("/api/v1/guptachar/query")
     async def guptachar_restricted_query(
         req: IntelligenceQueryRequest,
-        principal: Dict[str, Any] = Depends(require_guptachar_auth),
+        request: Request,
+        principal: Dict[str, Any] = Depends(require_permission("guptachar:query")),
     ):
-        """Authorized Guptachar query returning restricted/routed intelligence records."""
-        actor = str(principal.get("sub") or "unknown")
-        role = str(principal.get("role") or "guptachar")
         query = req.model_dump(exclude={"registry", "restricted_only"}, exclude_none=True)
         resp = execute_guptachar_query(
             query=query,
             registry=req.registry,
             restricted_only=req.restricted_only,
+            principal=principal,
         )
         resp["access_scope"] = "guptachar_authorized"
         append_guptachar_audit_event(
-            actor=actor,
-            role=role,
+            actor=principal["sub"],
+            role=principal["role"],
             action="guptachar_query",
             outcome="ALLOWED",
-            detail=f"result_count={len(resp.get('results', []))}",
+            request_id=request.state.request_id,
+            detail=f"result_count={len(resp['results'])}",
         )
         return resp
 
     @router.get("/api/v1/guptachar/intelligence/{trace_id}")
     async def guptachar_get_intelligence(
         trace_id: str,
-        principal: Dict[str, Any] = Depends(require_guptachar_auth),
+        request: Request,
+        principal: Dict[str, Any] = Depends(require_permission("guptachar:retrieve")),
     ):
-        """Authorized direct retrieval of restricted Guptachar records from OutputStore."""
-        actor = str(principal.get("sub") or "unknown")
-        role = str(principal.get("role") or "guptachar")
-        store = OutputStore()
+        trace_id = trace_id.strip()
+        if not OutputStore.TRACE_ID_PATTERN.fullmatch(trace_id):
+            raise HTTPException(status_code=404, detail="No Guptachar record")
+        store = _restricted_store() if trace_id.startswith("GUP-") else OutputStore()
         try:
-            payload, manifest = store.read_by_trace_id(trace_id.strip())
+            payload, manifest = store.read_by_trace_id(trace_id)
         except OutputNotFoundError:
-            append_guptachar_audit_event(
-                actor=actor,
-                role=role,
-                action="guptachar_retrieve",
-                outcome="NOT_FOUND",
-                trace_id=trace_id,
-            )
-            raise HTTPException(status_code=404, detail=f"No Guptachar record for trace_id '{trace_id}'")
-        except OutputIntegrityError as exc:
-            append_guptachar_audit_event(
-                actor=actor,
-                role=role,
-                action="guptachar_retrieve",
-                outcome="INTEGRITY_ERROR",
-                trace_id=trace_id,
-            )
-            raise HTTPException(status_code=500, detail=f"Integrity check failed: {exc}")
+            raise HTTPException(status_code=404, detail="No Guptachar record")
+        if not _may_read_record(payload, principal):
+            raise HTTPException(status_code=404, detail="No Guptachar record")
 
         append_guptachar_audit_event(
-            actor=actor,
-            role=role,
+            actor=principal["sub"],
+            role=principal["role"],
             action="guptachar_retrieve",
             outcome="ALLOWED",
             trace_id=trace_id,
+            request_id=request.state.request_id,
         )
         return {
             "trace_id": trace_id,
             "execution_id": manifest.get("execution_id"),
-            "route": classify_intelligence_record(payload)["route"],
-            "classification": payload.get("classification"),
+            "route": "guptachar",
+            "classification": payload["classification"],
             "canonical_intelligence": payload,
             "manifest": manifest,
         }
