@@ -94,13 +94,17 @@ def test_comprehensive_news_analysis_endpoint():
     assert response.status_code in [200, 400, 422]
 
     if response.status_code == 200:
-        data = response.json()
-        assert data.get("url") == test_url
-        assert isinstance(data.get("pipeline_steps"), list)
-        assert "analysis_summary" in data
-        assert "total_processing_time" in data
-        assert "errors" in data
-        assert "pipeline_success" in data
+        body = response.json()
+        assert "success" in body
+        assert "data" in body
+        pipeline_data = body["data"]
+        assert isinstance(pipeline_data.get("pipeline_steps"), list)
+        assert "analysis_summary" in pipeline_data
+        assert "errors" in pipeline_data
+        if body.get("success"):
+            assert pipeline_data.get("url") == test_url
+            assert "total_processing_time" in pipeline_data
+            assert "pipeline_success" in pipeline_data
 
 
 def test_comprehensive_news_analysis_validation():

@@ -97,11 +97,19 @@ def test_vision_intelligence_replay_preserves_canonical_provenance():
     first_result = service.process(
         image_bytes=image_bytes,
         filename="test.png",
+        execution_context={
+            "execution_id": "exec-test-001",
+            "trace_id": "SAM-vision-test-001",
+        },
         content_type="image/png",
     )
     second_result = service.process(
         image_bytes=image_bytes,
         filename="test.png",
+        execution_context={
+            "execution_id": "exec-test-002",
+            "trace_id": "SAM-vision-test-002",
+        },
         content_type="image/png",
     )
 
