@@ -294,7 +294,12 @@ def execute_quantum_bridge(
 
 def _record_bridge_evidence(result: Dict[str, Any]) -> Dict[str, Any]:
     store = OutputStore()
-    payload = {"trace_id": result["trace_id"], "schema_version": BRIDGE_SCHEMA_VERSION, **result}
+    payload = {
+        "trace_id": result["trace_id"],
+        "schema_version": BRIDGE_SCHEMA_VERSION,
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        **result,
+    }
     manifest = store.write_result(
         canonical_intelligence=payload,
         execution_id=result.get("qcg_execution_id") or f"qb-exec-{result['trace_id']}",
@@ -302,6 +307,46 @@ def _record_bridge_evidence(result: Dict[str, Any]) -> Dict[str, Any]:
     )
     result["output_reference"] = manifest["output_reference"]
     result["output_sha256"] = manifest["output_sha256"]
+
+    bucket_url = os.getenv("BUCKET_URL", "").strip()
+    if bucket_url:
+        try:
+            from analysis.bucket_client import BucketClient
+
+            bucket_resp = BucketClient().store_artifact(payload)
+            if isinstance(bucket_resp, dict) and bucket_resp.get("artifact_id"):
+                result["bucket_status"] = "PERSISTED"
+                result["bucket_artifact_id"] = bucket_resp["artifact_id"]
+                if bucket_resp.get("hash"):
+                    result["bucket_hash"] = bucket_resp["hash"]
+            else:
+                result["bucket_status"] = "BUCKET_FAILED"
+                result["bucket_error"] = "Bucket response missing artifact_id"
+        except Exception as exc:
+            result["bucket_status"] = "BUCKET_FAILED"
+            result["bucket_error"] = str(exc)
+    else:
+        result["bucket_status"] = "LOCAL_ONLY"
+
+    if os.getenv("CYBER_KAVACH_URL", "").strip() and os.getenv("CYBER_KAVACH_API_KEY", "").strip():
+        try:
+            from runtime.cyber_kavach_client import CyberKavachClient, build_canonical_security_event
+
+            ev = build_canonical_security_event(
+                trace_id=result["trace_id"],
+                action="quantum_bridge_execute",
+                resource_type="quantum_bridge",
+                resource_id=result.get("qcg_execution_id") or result["trace_id"],
+                status="SUCCESS" if result.get("status") == "SUCCESS" else "DENIED",
+                severity="info" if result.get("status") == "SUCCESS" else "medium",
+                classification_route="samachar",
+                message=f"Quantum Bridge execution state={result.get('execution_state')}",
+            )
+            delivery = CyberKavachClient().emit_events([ev])
+            result["cyber_kavach_status"] = delivery.get("status")
+        except Exception as exc:
+            result["cyber_kavach_status"] = f"FAILED: {exc}"
+
     return result
 
 
