@@ -9,6 +9,8 @@ import { Activity, Clock, Users, TrendingUp, FileText, Shield, Video, Zap } from
 export default function Dashboard() {
   const [backendStatus, setBackendStatus] = useState<'online' | 'offline' | 'checking'>('checking')
 
+  const [healthPayload, setHealthPayload] = useState<Record<string, any> | null>(null)
+
   useEffect(() => {
     checkBackend()
     const interval = setInterval(checkBackend, 30000)
@@ -19,33 +21,38 @@ export default function Dashboard() {
     try {
       const isHealthy = await checkBackendHealth()
       setBackendStatus(isHealthy ? 'online' : 'offline')
+      if (isHealthy) {
+        const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+        const res = await fetch(`${apiBase}/health`).catch(() => null)
+        if (res && res.ok) {
+          setHealthPayload(await res.json())
+        }
+      } else {
+        setHealthPayload(null)
+      }
     } catch (error) {
       setBackendStatus('offline')
+      setHealthPayload(null)
     }
   }
 
+  const serviceMap = (healthPayload?.services && typeof healthPayload.services === 'object') ? healthPayload.services : {}
+  const activeServiceCount = Object.values(serviceMap).filter((v) => v === 'available' || v === 'online' || v === true).length
+
   const stats = [
-    { label: 'Total Analyses', value: '1,247', icon: FileText, color: 'text-blue-400' },
-    { label: 'Success Rate', value: '94.2%', icon: TrendingUp, color: 'text-green-400' },
-    { label: 'Avg Processing Time', value: '2.3s', icon: Clock, color: 'text-yellow-400' },
-    { label: 'Active Sessions', value: '23', icon: Users, color: 'text-purple-400' },
+    { label: 'Backend Status', value: backendStatus === 'online' ? 'Online' : 'Offline', icon: Activity, color: backendStatus === 'online' ? 'text-green-400' : 'text-red-400' },
+    { label: 'Active Services', value: healthPayload ? String(activeServiceCount) : 'Unavailable', icon: Zap, color: 'text-blue-400' },
+    { label: 'Total Analyses', value: 'Unavailable (no live counter)', icon: FileText, color: 'text-gray-400' },
+    { label: 'Avg Processing Time', value: 'Unavailable (no live telemetry)', icon: Clock, color: 'text-gray-400' },
   ]
 
-  const recentActivity = [
-    { id: 1, type: 'analysis', url: 'bbc.com/news/article-1', status: 'completed', time: '2 min ago' },
-    { id: 2, type: 'analysis', url: 'cnn.com/news/breaking', status: 'completed', time: '5 min ago' },
-    { id: 3, type: 'analysis', url: 'reuters.com/world/asia', status: 'failed', time: '8 min ago' },
-    { id: 4, type: 'analysis', url: 'guardian.com/politics', status: 'completed', time: '12 min ago' },
-    { id: 5, type: 'analysis', url: 'nytimes.com/section/world', status: 'completed', time: '15 min ago' },
-  ]
+  const recentActivity: Array<{ id: number; type: string; url: string; status: string; time: string }> = []
 
-  const systemHealth = [
-    { service: 'Web Scraping', status: 'online', uptime: '99.9%' },
-    { service: 'Authenticity Vetting', status: 'online', uptime: '98.7%' },
-    { service: 'AI Summarization', status: 'online', uptime: '99.2%' },
-    { service: 'Video Search', status: 'online', uptime: '97.8%' },
-    { service: 'Prompt Generation', status: 'online', uptime: '99.5%' },
-  ]
+  const systemHealth = Object.entries(serviceMap).map(([service, st]) => ({
+    service,
+    status: String(st),
+    uptime: 'live',
+  }))
 
   return (
     <div className="min-h-screen">
