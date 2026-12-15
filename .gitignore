@@ -44,6 +44,3 @@ ENV/
 .venv/
 
 output/
-output_guptachar/
-*.db
-replay_store.json

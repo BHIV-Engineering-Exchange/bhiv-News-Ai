@@ -49,6 +49,7 @@ from runtime.error_response import (RuntimeErrorResponse)
 from runtime.svacs_contract_validator import (SVACSContractValidator)
 from runtime.output_store import (OutputIntegrityError,OutputNotFoundError,OutputStore,OutputStoreError,)
 from auth.bhiv_auth import (
+    decode_bhiv_token,
     get_jwt_secret,
     get_optional_user,
     require_auth,
@@ -115,7 +116,8 @@ INGESTION_LOG_PATHS = {
 # Security Headers Middleware
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        request_id = request.headers.get("X-Request-ID") or f"SAM-REQ-{uuid.uuid4()}"
+        supplied_id = request.headers.get("X-Request-ID", "")
+        request_id = supplied_id if re.fullmatch(r"SAM-REQ-[0-9a-fA-F-]{36}", supplied_id) else f"SAM-REQ-{uuid.uuid4()}"
         request.state.request_id = request_id
         started_at = time.perf_counter()
         response = await call_next(request)
@@ -239,7 +241,7 @@ app.add_event_handler("shutdown", shutdown_db)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-# Legacy local demo credentials (disabled in production; for local test scripts only)
+# Legacy local demo credentials (disabled unless SAMACHAR_ENABLE_DEMO_LOGIN=true; for local test scripts only)
 DEMO_USERS = {
     "demo": "demo123",
     "admin": "admin123"
@@ -259,6 +261,11 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 
 def verify_token(request: Request):
     return require_real_user(request)
+
+
+def _verify_guptachar_local_bearer(credentials: HTTPAuthorizationCredentials):
+    """Adapter for runtime.guptachar_boundary expecting HTTPAuthorizationCredentials."""
+    return decode_bhiv_token(credentials.credentials)
 
 def optional_security(request: Request):
     return get_optional_user(request)
@@ -7255,6 +7262,9 @@ async def ingest_image_intelligence(
             )
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             bucket_client = BucketClient()
             bucket_response = (
                 bucket_client.store_artifact(canonical_intelligence))
@@ -7587,9 +7597,11 @@ class LoginRequest(BaseModel):
 
 @app.post("/api/login")
 async def login(request: LoginRequest):
-    """Legacy local demo login endpoint (disabled in production; use BHIV Auth SSO)."""
+    """Legacy local demo login endpoint (opt-in via SAMACHAR_ENABLE_DEMO_LOGIN=true, disabled in production)."""
     if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
         raise HTTPException(status_code=404, detail="Local login is disabled; use BHIV Auth SSO")
+    if os.getenv("SAMACHAR_ENABLE_DEMO_LOGIN", "").strip().lower() != "true":
+        raise HTTPException(status_code=404, detail="Demo login is disabled")
     if request.username in DEMO_USERS and DEMO_USERS[request.username] == request.password:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
@@ -7597,6 +7609,7 @@ async def login(request: LoginRequest):
                 "sub": request.username,
                 "user_id": f"local_{request.username}",
                 "email": f"{request.username}@local.dev",
+                "role": "public",
                 "allowedApps": ["samachar"],
                 "isGuest": False,
                 "lifecycle_status": "ACTIVE",
@@ -7606,7 +7619,8 @@ async def login(request: LoginRequest):
         return {
             "access_token": access_token,
             "token_type": "bearer",
-            "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60
+            "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            "role": "public",
         }
     else:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -8006,6 +8020,9 @@ async def ingest_file(file: UploadFile = File(...)):
         output_manifest = None
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             output_manifest = OutputStore().write_result(
                 canonical_intelligence=canonical_intelligence,
                 execution_id=execution_id,
@@ -8109,7 +8126,7 @@ async def ingest_file(file: UploadFile = File(...)):
 
 
 @app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse, dependencies=[Depends(require_read_access)])
-async def get_intelligence_by_trace_id(trace_id: str):
+async def get_intelligence_by_trace_id(trace_id: str, request: Request = None):
     """
     Retrieve canonical intelligence and artifact lineage by trace_id.
     """
@@ -8126,6 +8143,34 @@ async def get_intelligence_by_trace_id(trace_id: str):
 
     clean_trace_id = trace_id.strip()
 
+    def deny_public_read():
+        append_guptachar_audit_event(
+            actor="public_api",
+            role="public",
+            action="public_retrieve_blocked",
+            outcome="DENIED_403",
+            trace_id=clean_trace_id,
+            request_id=request.state.request_id if request is not None else "",
+        )
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=403,
+            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+            message="Record is unavailable through public Samachar retrieval.",
+            stage="retrieval",
+            failed_step="guptachar_boundary_check",
+            source_type="intelligence",
+        )
+
+    if not OutputStore.TRACE_ID_PATTERN.fullmatch(clean_trace_id):
+        return _governed_error_response(
+            trace_id="UNKNOWN", status_code=400, error_code="INVALID_TRACE_ID",
+            message="Invalid trace ID.", stage="retrieval",
+            failed_step="trace_id_validation", source_type="intelligence",
+        )
+    if clean_trace_id.upper().startswith("GUP-"):
+        return deny_public_read()
+
     try:
         bucket_client = BucketClient()
         artifact_data = bucket_client.get_artifact(clean_trace_id)
@@ -8140,7 +8185,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
             trace_id=clean_trace_id,
             status_code=500,
             error_code="RETRIEVAL_ERROR",
-            message=f"Failed to retrieve intelligence: {str(e)}",
+            message="Unable to retrieve intelligence from storage.",
             stage="retrieval",
             failed_step="bucket_client_get_artifact",
             source_type="intelligence",
@@ -8202,7 +8247,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=503,
                     error_code="STORAGE_INCOMPLETE",
-                    message=str(e),
+                    message="Intelligence output is not available in storage.",
                     stage="retrieval",
                     failed_step="output_store_read_by_trace_id",
                     source_type="intelligence",
@@ -8212,7 +8257,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=500,
                     error_code="INTELLIGENCE_INTEGRITY_ERROR",
-                    message=str(e),
+                    message="Intelligence output failed storage verification.",
                     stage="retrieval",
                     failed_step="output_store_integrity_verification",
                     source_type="intelligence",
@@ -8259,6 +8304,9 @@ async def get_intelligence_by_trace_id(trace_id: str):
                 failed_step="input_fingerprint_verification",
                 source_type="intelligence",
             )
+
+    if is_public_retrieval_blocked(canonical_intelligence, clean_trace_id):
+        return deny_public_read()
 
     execution_id = (
         provenance.get("execution_id")
@@ -8666,13 +8714,13 @@ async def query_samachar_public(request: SamacharQueryRequest):
     return result
 
 
-@app.post("/api/v1/guptachar/ingest")
+@app.post("/api/v1/guptachar/truth-ingest")
 async def ingest_guptachar_sensitive(
     request: GuptacharIngestRequest,
     user: Dict[str, Any] = Depends(require_guptachar_clearance),
 ):
     """
-    Sensitive/strategic Guptachar ingestion endpoint.
+    Sensitive/strategic TruthIntelligence-enriched Guptachar ingestion endpoint.
     Requires BHIV Auth clearance role and persists into isolated Guptachar storage.
     """
     service = GuptacharGovernanceService()
@@ -8693,7 +8741,7 @@ async def ingest_guptachar_sensitive(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/guptachar/query", dependencies=[Depends(require_guptachar_clearance)])
+@app.post("/api/v1/guptachar/truth-query", dependencies=[Depends(require_guptachar_clearance)])
 async def query_guptachar_sensitive(request: SamacharQueryRequest):
     """
     Sensitive/strategic Guptachar query endpoint (cleared roles only).
@@ -8755,6 +8803,17 @@ async def get_guptachar_record(trace_id: str):
             failed_step="OutputStore Integrity Verification",
             source_type="guptachar",
         )
+
+
+from runtime.guptachar_boundary import (
+    append_guptachar_audit_event,
+    create_guptachar_router,
+    is_public_retrieval_blocked,
+)
+from runtime.quantum_bridge_client import create_quantum_bridge_router
+
+app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
+app.include_router(create_quantum_bridge_router())
 
 
 if __name__ == "__main__":

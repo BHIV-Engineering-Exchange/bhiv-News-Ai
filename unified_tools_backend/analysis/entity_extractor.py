@@ -1,5 +1,8 @@
 import re
-import spacy
+try:
+    import spacy
+except ImportError:
+    spacy = None
 from analysis.entity_filters import (ENTITY_REJECTION_RULES)
 
 class EntityExtractor:
@@ -39,6 +42,8 @@ class EntityExtractor:
 
     @staticmethod
     def _load_nlp_model():
+        if spacy is None:
+            return lambda text: type("_BlankDoc", (), {"ents": []})()
         for model in ("en_core_web_lg", "en_core_web_sm"):
             try:
                 return spacy.load(model)

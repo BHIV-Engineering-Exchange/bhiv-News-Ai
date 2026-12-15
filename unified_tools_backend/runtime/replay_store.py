@@ -3,17 +3,18 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 from threading import Lock
 
 
 class ReplayStore:
     """
-    Thread-safe JSON-file-backed replay store for Samachar.
+    Thread-safe, restart-durable replay store for Samachar.
 
-    Maps deterministic input fingerprints within an optional scope
-    to their original canonical intelligence result and persists
-    records across process restarts.
+    Uses WAL SQLite at `<OUTPUT_STORAGE_ROOT>/replay_store.db` (or
+    `SAMACHAR_REPLAY_DB_PATH`) by default, and supports atomic JSON-file
+    persistence when `REPLAY_STORE_PATH` is explicitly configured.
     """
 
     _records = {}
@@ -22,19 +23,19 @@ class ReplayStore:
     _default_path = Path(__file__).resolve().parent.parent / "replay_store.json"
 
     @staticmethod
-    def _make_key(
-        input_fingerprint: str,
-        scope: tuple[str, ...] = (),
-    ) -> str:
+    def _encode_scope(scope: tuple[str, ...]) -> str:
+        return json.dumps(list(scope), ensure_ascii=False, separators=(",", ":"))
+
+    @staticmethod
+    def _make_key(input_fingerprint: str, scope: tuple[str, ...] = ()) -> str:
         if not scope:
             return input_fingerprint
-        normalized_scope = [str(part) for part in scope]
-        encoded_scope = json.dumps(
-            normalized_scope,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        encoded_scope = ReplayStore._encode_scope(scope)
         return f"scoped::{encoded_scope}::{input_fingerprint}"
+
+    @classmethod
+    def _uses_json_store(cls) -> bool:
+        return bool((os.getenv("REPLAY_STORE_PATH") or "").strip())
 
     @classmethod
     def _get_store_path(cls) -> Path:
@@ -97,29 +98,77 @@ class ReplayStore:
             raise
 
     @classmethod
+    def _db_path(cls) -> Path:
+        explicit = os.getenv("SAMACHAR_REPLAY_DB_PATH", "").strip()
+        if explicit:
+            path = Path(explicit).expanduser().resolve()
+        else:
+            root = Path(os.getenv("OUTPUT_STORAGE_ROOT", "output")).expanduser().resolve()
+            path = root / "replay_store.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @classmethod
+    def _connect(cls) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(cls._db_path()), timeout=10.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS replay_records (
+                scope_key TEXT NOT NULL,
+                input_fingerprint TEXT NOT NULL,
+                trace_id TEXT NOT NULL,
+                input_type TEXT NOT NULL,
+                schema_version TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                PRIMARY KEY (scope_key, input_fingerprint)
+            )
+            """
+        )
+        conn.commit()
+        return conn
+
+    @classmethod
     def get(
         cls,
         input_fingerprint: str,
         *,
         scope: tuple[str, ...] = (),
     ):
-        """
-        Return the previously stored canonical result
-        for an input fingerprint.
-        """
-
+        """Return the previously stored canonical result for an input fingerprint."""
         if not input_fingerprint:
             return None
 
         with cls._lock:
-            cls._ensure_loaded_locked()
-            key = cls._make_key(input_fingerprint, scope)
-            record = cls._records.get(key)
+            if cls._uses_json_store():
+                cls._ensure_loaded_locked()
+                record = cls._records.get(cls._make_key(input_fingerprint, scope))
+                return copy.deepcopy(record) if record is not None else None
 
-            if record is None:
-                return None
+            scope_key = cls._encode_scope(scope)
+            with cls._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT input_fingerprint, trace_id, input_type, schema_version, created_at, result_json
+                    FROM replay_records
+                    WHERE scope_key = ? AND input_fingerprint = ?
+                    """,
+                    (scope_key, input_fingerprint),
+                ).fetchone()
 
-            return copy.deepcopy(record)
+        if row is None:
+            return None
+
+        return {
+            "input_fingerprint": row[0],
+            "trace_id": row[1],
+            "input_type": row[2],
+            "schema_version": row[3],
+            "created_at": row[4],
+            "result": copy.deepcopy(json.loads(row[5])),
+        }
 
     @classmethod
     def save(
@@ -132,85 +181,94 @@ class ReplayStore:
         *,
         scope: tuple[str, ...] = (),
     ) -> dict:
-        """
-        Save the original canonical result.
-
-        Existing fingerprint records are never
-        overwritten.
-        """
-
+        """Save the original canonical result without overwriting existing records."""
         if not input_fingerprint:
-            raise ValueError(
-                "Replay input fingerprint is required"
-            )
-
+            raise ValueError("Replay input fingerprint is required")
         if not trace_id:
-            raise ValueError(
-                "Replay trace_id is required"
-            )
-
+            raise ValueError("Replay trace_id is required")
         if not isinstance(result, dict):
-            raise ValueError(
-                "Replay result must be a dictionary"
-            )
+            raise ValueError("Replay result must be a dictionary")
+
+        created_at = datetime.now(timezone.utc).isoformat()
+        result_snapshot = copy.deepcopy(result)
 
         with cls._lock:
-            cls._ensure_loaded_locked()
-            key = cls._make_key(input_fingerprint, scope)
-            existing_record = cls._records.get(
-                key
-            )
+            if cls._uses_json_store():
+                cls._ensure_loaded_locked()
+                key = cls._make_key(input_fingerprint, scope)
+                existing_record = cls._records.get(key)
+                if existing_record is not None:
+                    return copy.deepcopy(existing_record)
 
-            if existing_record is not None:
-                return copy.deepcopy(
-                    existing_record
+                record = {
+                    "input_fingerprint": input_fingerprint,
+                    "trace_id": trace_id,
+                    "input_type": input_type,
+                    "schema_version": schema_version,
+                    "created_at": created_at,
+                    "result": result_snapshot,
+                }
+                cls._records[key] = record
+                cls._persist_locked()
+                return copy.deepcopy(record)
+
+            scope_key = cls._encode_scope(scope)
+            result_json = json.dumps(result_snapshot, ensure_ascii=False, separators=(",", ":"))
+            with cls._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO replay_records (
+                        scope_key, input_fingerprint, trace_id, input_type, schema_version, created_at, result_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (scope_key, input_fingerprint, trace_id, input_type, schema_version, created_at, result_json),
                 )
+                conn.commit()
+                row = conn.execute(
+                    """
+                    SELECT input_fingerprint, trace_id, input_type, schema_version, created_at, result_json
+                    FROM replay_records
+                    WHERE scope_key = ? AND input_fingerprint = ?
+                    """,
+                    (scope_key, input_fingerprint),
+                ).fetchone()
 
-            record = {
-                "input_fingerprint": (
-                    input_fingerprint
-                ),
-                "trace_id": trace_id,
-                "input_type": input_type,
-                "schema_version": schema_version,
-                "created_at": (
-                    datetime.now(
-                        timezone.utc
-                    ).isoformat()
-                ),
-                "result": copy.deepcopy(result),
-            }
-
-            cls._records[key] = record
-
-            cls._persist_locked()
-
-            return copy.deepcopy(record)
+        return {
+            "input_fingerprint": row[0],
+            "trace_id": row[1],
+            "input_type": row[2],
+            "schema_version": row[3],
+            "created_at": row[4],
+            "result": copy.deepcopy(json.loads(row[5])),
+        }
 
     @classmethod
     def count(cls) -> int:
-        """
-        Return the number of replay records.
-        """
-
+        """Return the number of replay records."""
         with cls._lock:
-            cls._ensure_loaded_locked()
-            return len(cls._records)
+            if cls._uses_json_store():
+                cls._ensure_loaded_locked()
+                return len(cls._records)
+
+            with cls._connect() as conn:
+                row = conn.execute("SELECT COUNT(*) FROM replay_records").fetchone()
+                return int(row[0]) if row else 0
 
     @classmethod
     def clear(cls):
-        """
-        Clear runtime and persisted replay records.
-
-        Intended for tests only.
-        """
-
+        """Clear runtime and persisted replay records. Intended for tests only."""
         with cls._lock:
-            store_path = cls._get_store_path()
-            cls._records.clear()
-            cls._loaded_path = store_path
-            if store_path.exists():
-                try:
-                    store_path.unlink()
-                except OSError:
-                    pass
+            if cls._uses_json_store():
+                store_path = cls._get_store_path()
+                cls._records.clear()
+                cls._loaded_path = store_path
+                if store_path.exists():
+                    try:
+                        store_path.unlink()
+                    except OSError:
+                        pass
+                return
+
+            with cls._connect() as conn:
+                conn.execute("DELETE FROM replay_records")
+                conn.commit()

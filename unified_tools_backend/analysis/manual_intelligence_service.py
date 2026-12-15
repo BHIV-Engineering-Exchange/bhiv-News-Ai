@@ -355,6 +355,8 @@ class ManualIntelligenceService:
         self,
         content: str,
         source: str = "operator",
+        *,
+        access_scope: tuple[str, ...] = ("public",),
     ) -> dict:
         """
         Process manual/operator intelligence.
@@ -390,7 +392,7 @@ class ManualIntelligenceService:
         # --------------------------------------------------
 
         # Keep the content fingerprint stable while isolating submission provenance.
-        replay_scope = ("manual", clean_source)
+        replay_scope = ("manual", *access_scope, clean_source)
         replay_record = ReplayStore.get(input_fingerprint, scope=replay_scope)
 
         if replay_record is not None:

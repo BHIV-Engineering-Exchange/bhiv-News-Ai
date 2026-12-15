@@ -236,6 +236,7 @@ def test_existing_retrieval_endpoint_combines_bucket_and_output(tmp_path, monkey
     result = {
         "trace_id": "SAM-TRACE-retrieve",
         "schema_version": "1.0.0",
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
         "provenance": {
             "execution_id": "SAM-EXEC-retrieve",
             "input_fingerprint": "sha256:input",

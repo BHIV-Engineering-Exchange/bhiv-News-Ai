@@ -89,13 +89,13 @@ def test_samachar_guptachar_boundary_isolation(isolated_runtime):
     cleared_headers = {"Authorization": f"Bearer {_make_token(roles=['admin'])}"}
 
     # 1. Unauthenticated, guest, and non-cleared users are blocked from Guptachar
-    assert client.post("/api/v1/guptachar/query", json={}).status_code == 401
-    guest_resp = client.post("/api/v1/guptachar/query", json={}, headers=guest_headers)
+    assert client.post("/api/v1/guptachar/truth-query", json={}).status_code == 401
+    guest_resp = client.post("/api/v1/guptachar/truth-query", json={}, headers=guest_headers)
     assert guest_resp.status_code == 403
     assert guest_resp.json()["code"] == "signin_required"
 
     viewer_resp = client.post(
-        "/api/v1/guptachar/ingest",
+        "/api/v1/guptachar/truth-ingest",
         json={"summary": "Classified coastal patrol anomaly", "geo": "West Coast"},
         headers=viewer_headers,
     )
@@ -104,7 +104,7 @@ def test_samachar_guptachar_boundary_isolation(isolated_runtime):
 
     # 2. Cleared user ingests sensitive Guptachar record with TruthIntelligence enrichment
     ingest = client.post(
-        "/api/v1/guptachar/ingest",
+        "/api/v1/guptachar/truth-ingest",
         json={
             "summary": "Strategic port movement detected",
             "geo": "Arabian Sea",
@@ -132,7 +132,7 @@ def test_samachar_guptachar_boundary_isolation(isolated_runtime):
     assert retrieved.json()["result"]["trace_id"] == gup_trace_id
 
     gup_query = client.post(
-        "/api/v1/guptachar/query",
+        "/api/v1/guptachar/truth-query",
         json={"geo": "Arabian Sea"},
         headers=cleared_headers,
     )

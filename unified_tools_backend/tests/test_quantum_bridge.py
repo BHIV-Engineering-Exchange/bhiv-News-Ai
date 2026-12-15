@@ -1,388 +1,128 @@
-from datetime import datetime, timedelta, timezone
-import json
-import jwt
-import httpx
+"""
+test_quantum_bridge.py — Quantum Bridge v1 Contract, Fallback, Boundary & Error Tests
+"""
+
+import sys
+from pathlib import Path
+
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
-import main
-from auth.bhiv_auth import get_jwt_secret
-from quantum_bridge import (
-    BRIDGE_SCHEMA_VERSION,
-    EligibilityGate,
-    QCGClient,
-    QCGHardwareBlockedError,
-    QCGValidationError,
-    QuantumBridgeRequest,
-    QuantumBridgeService,
-    SignalCorrelation,
-    SignalInput,
-    TranslationError,
-    WorkloadTranslator,
-)
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from main import app
 from runtime.output_store import OutputStore
-from runtime.replay_store import ReplayStore
 
 
-def _make_token(
-    *,
-    is_guest: bool = False,
-    allowed_apps=None,
-    lifecycle_status: str = "ACTIVE",
-) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {
-        "user_id": "guest_qbg" if is_guest else "usr_qbg_01",
-        "email": None if is_guest else "ganesh@blackholeinfiverse.com",
-        "isGuest": is_guest,
-        "allowedApps": ["samachar"] if allowed_apps is None else allowed_apps,
-        "lifecycle_status": lifecycle_status,
-        "exp": now + timedelta(minutes=15),
-    }
-    return jwt.encode(payload, get_jwt_secret(), algorithm="HS256")
+@pytest.fixture
+def client(tmp_path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(tmp_path))
+    return TestClient(app)
 
 
-def _sample_signals():
-    return [
-        SignalInput(signal_id="SIG-01", label="Port congestion", weight=0.9),
-        SignalInput(signal_id="SIG-02", label="AIS dark gap", weight=0.75),
-        SignalInput(signal_id="SIG-03", label="Weather advisory", weight=0.4),
-    ]
-
-
-@pytest.fixture(autouse=True)
-def _isolated_stores(tmp_path, monkeypatch):
-    monkeypatch.setenv("REPLAY_STORE_PATH", str(tmp_path / "replay_store.json"))
-    monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(tmp_path / "output"))
-    monkeypatch.setenv("QCG_ENABLE_QUANTUM_BRIDGE", "true")
-    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "quantum_test.db"))
-    ReplayStore.clear()
-    yield
-    ReplayStore.clear()
-
-
-def test_qcg_client_never_defaults_to_localhost_8000(monkeypatch):
-    monkeypatch.delenv("QCG_BASE_URL", raising=False)
-    client = QCGClient()
-    assert client.base_url == "https://qsutra.blackholeinfiverse.com"
-
-    monkeypatch.setenv("QCG_BASE_URL", "   ")
-    assert QCGClient().base_url == "https://qsutra.blackholeinfiverse.com"
-
-
-def test_eligibility_gate_classical_first_rules(monkeypatch):
-    req = QuantumBridgeRequest(
-        workload_type="SAMACHAR_SIGNAL_RANKING",
-        signals=_sample_signals(),
-    )
-    ok = EligibilityGate.evaluate(req)
-    assert ok.eligible is True
-    assert ok.estimated_qubits == 3
-    assert ok.stay_on_classical_path is False
-
-    unsupported = EligibilityGate.evaluate(
-        QuantumBridgeRequest(workload_type="FULL_NEWS_SUMMARIZATION", signals=_sample_signals())
-    )
-    assert unsupported.eligible is False
-    assert unsupported.stay_on_classical_path is True
-
-    oversized_signals = [
-        SignalInput(signal_id=f"SIG-{i}", weight=0.5) for i in range(5)
-    ]
-    oversized = EligibilityGate.evaluate(
-        QuantumBridgeRequest(workload_type="SAMACHAR_SIGNAL_RANKING", signals=oversized_signals)
-    )
-    assert oversized.eligible is False
-    assert oversized.estimated_qubits == 5
-
-    monkeypatch.setenv("QCG_ENABLE_QUANTUM_BRIDGE", "false")
-    disabled = EligibilityGate.evaluate(req)
-    assert disabled.eligible is False
-    assert "disabled" in disabled.reason.lower()
-
-
-def test_translator_produces_deterministic_openqasm3():
-    req = QuantumBridgeRequest(
-        workload_type="SAMACHAR_SIGNAL_RANKING",
-        signals=_sample_signals(),
-        correlations=[SignalCorrelation(source_index=0, target_index=1, coupling=0.6)],
-        shots=1024,
-    )
-    first = WorkloadTranslator.translate(req)
-    second = WorkloadTranslator.translate(req)
-
-    assert first.bridge_schema_version == BRIDGE_SCHEMA_VERSION == "1.0.0"
-    assert first.workload_id == second.workload_id
-    assert first.qasm_payload == second.qasm_payload
-    assert first.num_qubits == 3
-    assert first.circuit_format == "OPENQASM_3"
-    assert first.qasm_payload.startswith("OPENQASM 3.0;")
-    assert "qubit[3] q;" in first.qasm_payload
-    assert "c = measure q;" in first.qasm_payload
-
-    with pytest.raises(TranslationError):
-        WorkloadTranslator.translate(
-            QuantumBridgeRequest(workload_type="EXPLICIT_OPENQASM", qasm_payload="   ")
-        )
-
-
-def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
-    seen_calls = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen_calls.append((request.method, request.url.path))
-        if request.url.path == "/quantum/backends":
-            return httpx.Response(
-                200,
-                json={
-                    "backends": [
-                        {"name": "aer_simulator", "provider": "aer", "is_simulator": True, "available": True},
-                        {"name": "ibm_brisbane", "provider": "ibm_runtime", "is_simulator": False, "available": False},
-                    ]
-                },
-            )
-        if request.url.path == "/quantum/validate":
-            body = json.loads(request.content.decode("utf-8"))
-            assert body["circuit_format"] == "OPENQASM_3"
-            assert "OPENQASM 3.0;" in body["qasm_payload"]
-            return httpx.Response(200, json={"valid": True, "errors": []})
-        if request.url.path == "/hybrid/submit":
-            body = json.loads(request.content.decode("utf-8"))
-            assert body["workload_type"] == "QUANTUM"
-            assert body["problem_size"] == 3
-            assert body["shots"] == 1024
-            assert body["target_backend"] == "aer_simulator"
-            assert body["is_qubo_compatible"] is True
-            assert body["requires_entanglement"] is True
-            assert body["requires_live_hardware"] is False
-            assert body["classical_fallback_acceptable"] is True
-            assert body["workload"]["workload_id"].startswith("SAM-QBG-")
-            assert body["workload"]["shots"] == 1024
-            return httpx.Response(
-                200,
-                json={
-                    "invocation_id": "qcg-inv-001",
-                    "status": "SUCCESS",
-                    "trust_method": "MERKLE_ECDSA_V1",
-                    "response": {
-                        "classification": "QUANTUM_SIMULATED",
-                        "execution_path": "SIMULATED",
-                        "provider_id": "aer",
-                        "confidence": 0.94,
-                        "result_hash": "sha256:qcg-result-abc",
-                        "orchestrator_result": {
-                            "classified_result": {
-                                "result_payload": {
-                                    "counts": {"110": 612, "100": 412}
-                                }
-                            }
-                        },
-                    },
-                    "evidence": {
-                        "trace_id": "qcg-trace-001",
-                        "merkle_root": "0xmerkle123",
-                        "evidence_chain_head": "0xhead456",
-                    },
-                },
-            )
-        if request.url.path == "/evidence/certificate/qcg-trace-001":
-            return httpx.Response(
-                200,
-                json={
-                    "trace_id": "qcg-trace-001",
-                    "merkle_root": "0xmerkle123",
-                    "evidence_chain_head": "0xhead456",
-                    "signature": "ecdsa:sig-xyz",
-                },
-            )
-        return httpx.Response(404, json={"detail": "unexpected route"})
-
-    mock_http = httpx.Client(transport=httpx.MockTransport(handler))
-    qcg_client = QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http)
-    service = QuantumBridgeService(qcg_client=qcg_client, output_store=OutputStore(str(tmp_path / "output")))
-
-    req = QuantumBridgeRequest(
-        workload_type="SAMACHAR_SIGNAL_RANKING",
-        signals=_sample_signals(),
-        source_trace_id="SAM-CLASSICAL-01",
-    )
-    result = service.execute(req)
-
-    assert seen_calls == [
-        ("GET", "/quantum/backends"),
-        ("POST", "/quantum/validate"),
-        ("POST", "/hybrid/submit"),
-        ("GET", "/evidence/certificate/qcg-trace-001"),
-    ]
-    assert result["bridge_status"] == "QUANTUM_EXECUTED"
-    assert result["qcg"]["invocation_id"] == "qcg-inv-001"
-    assert result["qcg"]["classification"] == "QUANTUM_SIMULATED"
-    assert result["qcg"]["execution_path"] == "SIMULATED"
-    assert result["qcg"]["provider_id"] == "aer"
-    assert result["qcg"]["is_simulator"] is True
-    assert result["qcg"]["physical_qpu_execution_verified"] is False
-    assert result["qcg"]["counts"] == {"110": 612, "100": 412}
-    assert result["evidence"]["trace_id"] == "qcg-trace-001"
-    assert result["evidence"]["merkle_root"] == "0xmerkle123"
-    assert result["evidence"]["evidence_chain_head"] == "0xhead456"
-    assert result["evidence"]["certificate_fetched"] is True
-    assert result["evidence"]["certificate"]["signature"] == "ecdsa:sig-xyz"
-
-    # OutputStore persistence check
-    stored_result, stored_manifest = OutputStore(str(tmp_path / "output")).read_by_trace_id(result["trace_id"])
-    assert stored_manifest["trace_id"] == result["trace_id"]
-    assert stored_result["evidence"]["certificate"]["signature"] == "ecdsa:sig-xyz"
-
-    # Simulated restart ReplayStore persistence check
-    ReplayStore._records.clear()
-    ReplayStore._loaded_path = None
-    replayed = service.execute(req)
-    assert replayed["replay"]["status"] == "HIT"
-    assert replayed["trace_id"] == result["trace_id"]
-    assert len(seen_calls) == 4
-
-
-def test_validation_422_fails_closed():
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/quantum/backends":
-            return httpx.Response(200, json={"backends": ["aer_simulator"]})
-        if request.url.path == "/quantum/validate":
-            return httpx.Response(422, json={"detail": "Invalid OpenQASM gate syntax"})
-        raise AssertionError("Should not submit after 422 validation failure")
-
-    mock_http = httpx.Client(transport=httpx.MockTransport(handler))
-    service = QuantumBridgeService(
-        qcg_client=QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http)
-    )
-    with pytest.raises(QCGValidationError):
-        service.execute(
-            QuantumBridgeRequest(
-                workload_type="EXPLICIT_OPENQASM",
-                qasm_payload="OPENQASM 3.0;\nqubit[2] q;\ninvalid_gate q[0];\nmeasure q;",
-                num_qubits=2,
-            )
-        )
-
-
-def test_requires_live_hardware_blocks_when_no_ibm_qpu():
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/quantum/backends":
-            return httpx.Response(
-                200,
-                json={"backends": [{"name": "aer_simulator", "is_simulator": True, "available": True}]},
-            )
-        raise AssertionError("Should fail closed before validate/submit when no live QPU exists")
-
-    mock_http = httpx.Client(transport=httpx.MockTransport(handler))
-    service = QuantumBridgeService(
-        qcg_client=QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http)
-    )
-    with pytest.raises(QCGHardwareBlockedError):
-        service.execute(
-            QuantumBridgeRequest(
-                workload_type="SAMACHAR_SIGNAL_RANKING",
-                signals=_sample_signals(),
-                requires_live_hardware=True,
-                classical_fallback_acceptable=True,
-            )
-        )
-
-
-def test_timeout_triggers_honest_classical_fallback_and_never_fabricates_counts(tmp_path):
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("QCG gateway timed out")
-
-    mock_http = httpx.Client(transport=httpx.MockTransport(handler))
-    service = QuantumBridgeService(
-        qcg_client=QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http),
-        output_store=OutputStore(str(tmp_path / "output")),
-    )
-    req = QuantumBridgeRequest(
-        workload_type="SAMACHAR_SIGNAL_RANKING",
-        signals=_sample_signals(),
-        correlations=[SignalCorrelation(source_index=0, target_index=1, coupling=0.5)],
-        requires_live_hardware=False,
-        classical_fallback_acceptable=True,
-    )
-    result = service.execute(req)
-
-    assert result["bridge_status"] == "CLASSICAL_FALLBACK"
-    assert result["qcg"]["classification"] == "CLASSICAL_FALLBACK"
-    assert result["qcg"]["execution_path"] == "CLASSICAL_FALLBACK"
-    assert result["qcg"]["counts"] is None
-    assert result["qcg"]["physical_qpu_execution_verified"] is False
-    assert result["classical_result"]["optimal_bitstring"] == "111"
-    assert result["replay"]["status"] == "BYPASSED_FALLBACK"
-
-    stored, _ = OutputStore(str(tmp_path / "output")).read_by_trace_id(result["trace_id"])
-    assert stored["qcg"]["classification"] == "CLASSICAL_FALLBACK"
-
-
-def test_http_endpoints_enforce_bhiv_auth_and_keep_classical_samachar_working(monkeypatch):
-    def failing_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("QCG offline")
-
-    def fake_qcg_client(*args, **kwargs):
-        return QCGClient(
-            base_url="https://qsutra.blackholeinfiverse.com",
-            http_client=httpx.Client(transport=httpx.MockTransport(failing_handler)),
-        )
-
-    monkeypatch.setattr(main, "QCGClient", fake_qcg_client)
-    monkeypatch.setattr(
-        main,
-        "QuantumBridgeService",
-        lambda: QuantumBridgeService(qcg_client=fake_qcg_client()),
-    )
-
-    client = TestClient(main.app)
-    token = _make_token()
-    guest_token = _make_token(is_guest=True)
-
-    # Unauthenticated POST rejected (401) and Guest rejected (403 signin_required)
-    assert client.post("/api/v1/quantum/bridge", json={"signals": []}).status_code == 401
-    guest_res = client.post(
-        "/api/v1/quantum/bridge",
-        json={"signals": []},
-        cookies={"blackhole_token": guest_token},
-    )
-    assert guest_res.status_code == 403
-    assert guest_res.json()["code"] == "signin_required"
-
-    # Backends endpoint degrades gracefully without breaking Samachar
-    backends_res = client.get("/api/v1/quantum/backends", cookies={"blackhole_token": token})
-    assert backends_res.status_code == 200
-    assert backends_res.json()["qcg_reachable"] is False
-    assert backends_res.json()["classical_first_preserved"] is True
-
-    # Authenticated bridge falls back cleanly when QCG is unreachable
-    bridge_res = client.post(
-        "/api/v1/quantum/bridge",
-        json={
-            "workload_type": "SAMACHAR_SIGNAL_RANKING",
-            "signals": [s.model_dump() for s in _sample_signals()],
+def _store_public_record(trace_id):
+    OutputStore().write_result(
+        {
+            "trace_id": trace_id,
+            "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
         },
-        headers={"Authorization": f"Bearer {token}"},
+        execution_id="test",
+        input_fingerprint="sha256:test",
     )
-    assert bridge_res.status_code == 200
-    body = bridge_res.json()
-    assert body["bridge_status"] == "CLASSICAL_FALLBACK"
-    assert body["qcg"]["counts"] is None
 
-    # Retrieval endpoint returns persisted fallback trace from OutputStore
-    fetch_res = client.get(
-        f"/api/v1/quantum/bridge/{body['trace_id']}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert fetch_res.status_code == 200
-    assert fetch_res.json()["result"]["trace_id"] == body["trace_id"]
 
-    # Classical manual intelligence still works identically when QCG is disabled/unreachable
-    monkeypatch.setenv("QCG_ENABLE_QUANTUM_BRIDGE", "false")
-    classical_res = client.post(
-        "/api/v1/intelligence/manual",
-        json={"content": "Port authority reported normal cargo throughput today.", "source": "ops"},
-        headers={"Authorization": f"Bearer {token}"},
+def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "GUP-SECRET-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 3,
+            "edges": [{"u": 0, "v": 1, "weight": 1.0}],
+            "classification": {"route": "guptachar", "is_sensitive": True},
+        },
     )
-    assert classical_res.status_code == 200
-    assert classical_res.json()["processing_trace"]["status"] == "SUCCESS"
+    assert resp.status_code == 403
+    assert resp.json()["execution_state"] == "BLOCKED"
+
+
+def test_quantum_bridge_unsupported_workload_remains_classical_only(client: TestClient):
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-TEXT-001",
+            "workload_type": "arbitrary_news_text",
+            "num_nodes": 3,
+            "edges": [{"u": 0, "v": 1, "weight": 1.0}],
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["execution_state"] == "CLASSICAL_ONLY"
+    assert body["is_simulator"] is False
+    assert body["is_live_hardware"] is False
+
+
+def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClient, monkeypatch):
+    _store_public_record("SAM-QB-FB-001")
+    def fake_post(*args, **kwargs):
+        raise requests.ConnectionError("QCG offline")
+
+    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-QB-FB-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 3,
+            "edges": [
+                {"u": 0, "v": 1, "weight": 2.0},
+                {"u": 1, "v": 2, "weight": 3.0},
+            ],
+            "allow_classical_fallback": True,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["execution_state"] == "CLASSICAL_FALLBACK"
+    assert body["is_simulator"] is False
+    assert body["classical_result"]["cut_value"] == 5.0
+    assert body["counts"] is None
+
+
+def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(client: TestClient, monkeypatch):
+    _store_public_record("SAM-QB-BLK-001")
+    def fake_post(*args, **kwargs):
+        raise requests.ConnectionError("QCG offline")
+
+    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-QB-BLK-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 3,
+            "edges": [{"u": 0, "v": 1, "weight": 1.0}],
+            "allow_classical_fallback": False,
+        },
+    )
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["execution_state"] == "BLOCKED"
+
+
+def test_quantum_bridge_requires_stored_public_classification(client: TestClient, monkeypatch):
+    def unexpected_post(*args, **kwargs):
+        pytest.fail("Unverified intelligence must stay local")
+
+    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
+    response = client.post("/api/v1/intelligence/quantum-bridge", json={
+        "trace_id": "SAM-MISSING",
+        "num_nodes": 2,
+        "edges": [{"u": 0, "v": 1}],
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+    })
+    assert response.status_code == 403

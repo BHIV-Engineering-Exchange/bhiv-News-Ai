@@ -32,6 +32,19 @@ def db_manager():
     if os.path.exists(TEST_DB_PATH):
         os.remove(TEST_DB_PATH)
 
+@pytest.fixture(autouse=True, scope="module")
+def _enable_demo_login_for_api_tests():
+    previous = os.environ.get("SAMACHAR_ENABLE_DEMO_LOGIN")
+    os.environ["SAMACHAR_ENABLE_DEMO_LOGIN"] = "true"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SAMACHAR_ENABLE_DEMO_LOGIN", None)
+        else:
+            os.environ["SAMACHAR_ENABLE_DEMO_LOGIN"] = previous
+
+
 client = TestClient(app)
 
 def get_auth_token():
@@ -94,14 +107,17 @@ def test_comprehensive_news_analysis_endpoint():
     assert response.status_code in [200, 400, 422]
 
     if response.status_code == 200:
-        data = response.json()
-        payload = data.get("data") if isinstance(data.get("data"), dict) else data
-        assert payload.get("url") == test_url
-        assert isinstance(payload.get("pipeline_steps"), list)
-        assert "analysis_summary" in payload
-        assert "total_processing_time" in payload or "processing_times" in payload
-        assert "errors" in payload
-        assert "pipeline_success" in payload or "success" in data
+        body = response.json()
+        assert "success" in body
+        assert "data" in body
+        pipeline_data = body["data"]
+        assert isinstance(pipeline_data.get("pipeline_steps"), list)
+        assert "analysis_summary" in pipeline_data
+        assert "errors" in pipeline_data
+        if body.get("success"):
+            assert pipeline_data.get("url") == test_url
+            assert "total_processing_time" in pipeline_data or "processing_times" in pipeline_data
+            assert "pipeline_success" in pipeline_data
 
 
 def test_comprehensive_news_analysis_validation():

@@ -1,0 +1,27 @@
+﻿CSV–JSON FIELD COMPARISON
+Date: 2026-12-09
+
+CSV records: 10
+JSON records: 10
+Matching IDs: 10
+Shared fields checked: 9
+Field mismatches: 2
+IDs only in CSV: 0
+IDs only in JSON: 0
+
+MISMATCH 1
+Record ID: https://www.bbc.co.uk/news/articles/cy4zejgz3z9o#0
+Field: title
+CSV: Germany's far-right AfD hails big victory ineast  but falls short of majority
+JSON: Germany's far-right AfD hails big victory in east, but falls short of majority
+
+MISMATCH 2
+Record ID: https://www.bbc.co.uk/news/articles/czezydp4l97o#0
+Field: title
+CSV: Indonesia volcano eruption leaves 270 000 stranded as airports extend closure
+JSON: Indonesia volcano eruption leaves 270,000 stranded as airports extend closure
+
+RESULT
+Seven of nine shared fields matched across all records.
+Two title mismatches were identified.
+The source of the differences has not yet been established.

@@ -1,0 +1,61 @@
+{
+  "source_record_id": "scraped_1770450108161_afgz7ifpg",
+  "source_url": "https://www.bbc.com/news/articles/cvgnq9rwyqno",
+  "input_scope": "Stored title and description only; full article text unavailable",
+  "input_description_length": 150,
+  "recorded_original_content_length": 10237,
+  "pipeline_result": {
+    "validated_entities": {
+      "names": [],
+      "organizations": [],
+      "locations": [],
+      "dates": []
+    },
+    "classification": {
+      "primary_category": "Unclassified",
+      "secondary_category": null,
+      "confidence_score": 0.0,
+      "matched_keywords": [],
+      "evidence_used": [],
+      "rejected_categories": {
+        "Politics": "No supporting keywords found",
+        "Business": "No supporting keywords found",
+        "Sports": "No supporting keywords found",
+        "Technology": "No supporting keywords found",
+        "Health": "No supporting keywords found",
+        "Education": "No supporting keywords found",
+        "Entertainment": "No supporting keywords found",
+        "Crime": "No supporting keywords found",
+        "World": "No supporting keywords found",
+        "Environment": "No supporting keywords found"
+      },
+      "classification_explanation": "No supported classification keywords were found in the input."
+    },
+    "evidence": {},
+    "confidence": {
+      "score": 0.0,
+      "summary": "0 entities, 0 evidence matches, classification confidence 0.0"
+    },
+    "processing_trace": {
+      "status": "SUCCESS",
+      "steps": [
+        "Scraping",
+        "Entity Extraction",
+        "Validation",
+        "Classification",
+        "Evidence",
+        "Confidence"
+      ],
+      "processing_time": {
+        "entity_extraction": 0.01,
+        "validation": 0.0,
+        "classification": 0.01,
+        "evidence": 0.0,
+        "confidence": 0.0,
+        "scraping": 0,
+        "total": 0.02
+      }
+    },
+    "rejected_entities": []
+  }
+}
