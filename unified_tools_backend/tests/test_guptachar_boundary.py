@@ -49,7 +49,7 @@ def issuer_token(issuer_key, monkeypatch):
     monkeypatch.setenv("GUPTACHAR_JWT_ISSUER", "assurance-issuer")
     monkeypatch.setenv("GUPTACHAR_JWT_AUDIENCE", "assurance-audience")
 
-    def issue(subject="operator", permissions=("ingest", "query", "retrieve"), **overrides):
+    def issue(subject="operator", permissions=("ingest", "query", "retrieve"), *, signing_key=issuer_key, claim_overrides=None, **overrides):
         claims = {
             "sub": subject,
             "iss": "assurance-issuer",
@@ -57,8 +57,9 @@ def issuer_token(issuer_key, monkeypatch):
             "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
             "permissions": [f"guptachar:{permission}" for permission in permissions],
             **overrides,
+            **(claim_overrides or {}),
         }
-        return jwt.encode(claims, issuer_key, algorithm="RS256")
+        return jwt.encode(claims, signing_key, algorithm="RS256")
 
     return issue
 
@@ -262,3 +263,50 @@ def test_fail_closed_classification_metadata():
     assert classify_intelligence_record({"is_sensitive": False, "truth_level": 2})["route"] == "samachar"
     assert classify_intelligence_record({"is_sensitive": False, "truth_level": 7})["route"] == "guptachar"
     assert classify_intelligence_record({"classification": [], "is_sensitive": False, "truth_level": 2})["route"] == "guptachar"
+
+
+@pytest.mark.parametrize("case", ["issuer", "expired", "early", "invalid_date"])
+def test_restricted_query_requires_valid_issuer_and_lifetime(client, issuer_token, case):
+    now = datetime.now(timezone.utc)
+    claims = {
+        "issuer": {"iss": "unapproved-fixture-issuer"},
+        "expired": {"exp": now - timedelta(minutes=5)},
+        "early": {"nbf": now + timedelta(minutes=2)},
+        "invalid_date": {"nbf": None},
+    }
+    token = issuer_token(**claims[case])
+    response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("configured_key", [None, "invalid fixture verification key"])
+def test_incomplete_issuer_configuration_never_authorizes(client, issuer_token, monkeypatch, configured_key):
+    token = issuer_token()
+    if configured_key is None:
+        monkeypatch.delenv("GUPTACHAR_JWT_PUBLIC_KEY")
+    else:
+        monkeypatch.setenv("GUPTACHAR_JWT_PUBLIC_KEY", configured_key)
+    response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+
+
+def test_permissions_claim_must_be_a_list_of_strings(client, issuer_token):
+    token = issuer_token(claim_overrides={"permissions": ["guptachar:query", None]})
+    response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403
+
+
+def test_valid_claims_require_the_configured_signing_key(client, issuer_token):
+    other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    token = issuer_token(signing_key=other_key)
+    response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+
+
+def test_guptachar_accepts_only_rs256(client, issuer_token, issuer_key):
+    valid_token = issuer_token()
+    claims = jwt.decode(valid_token, issuer_key.public_key(), algorithms=["RS256"], audience="assurance-audience")
+    for algorithm, key in [("RS384", issuer_key), ("none", None)]:
+        token = jwt.encode(claims, key, algorithm=algorithm)
+        response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 401
