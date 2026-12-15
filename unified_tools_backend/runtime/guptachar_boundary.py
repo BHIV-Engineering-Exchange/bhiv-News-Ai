@@ -344,13 +344,15 @@ def _verify_issuer_token(token: str) -> Optional[Dict[str, Any]]:
             token, key, algorithms=["RS256"], issuer=issuer, audience=audience,
             options={"require": ["exp", "iss", "aud", "sub"]},
         )
-    except (jwt.PyJWTError, ValueError):
+    except (jwt.PyJWTError, TypeError, ValueError):
         return None
     actor = claims["sub"]
     if not isinstance(actor, str) or not actor.strip() or len(actor) > 256:
         return None
     permissions = claims.get("permissions")
-    claims["permissions"] = permissions if isinstance(permissions, list) else []
+    claims["permissions"] = (
+        permissions if isinstance(permissions, list) and all(isinstance(item, str) for item in permissions) else []
+    )
     claims["role"] = "guptachar"
     return claims
 

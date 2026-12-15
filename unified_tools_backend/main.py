@@ -3,7 +3,7 @@ print("BUCKET CLIENT LOADED FROM:", analysis.bucket_client.__file__, flush=True)
 import traceback
 import logging
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, Security, Request
+from fastapi import APIRouter, FastAPI, HTTPException, UploadFile, File, Form, Depends, Security, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
@@ -38,7 +38,13 @@ import hashlib
 from analysis.bucket_client import BucketClient
 from analysis.news_intelligence_service import NewsIntelligenceService
 from analysis.vision_intelligence_service import (VisionIntelligenceService)
+from ingestion.adapters.document_docx_adapter import DocumentDocxAdapter
+from ingestion.adapters.document_pdf_adapter import DocumentPdfAdapter
+from ingestion.adapters.markdown_adapter import MarkdownAdapter
+from ingestion.adapters.structured_adapter import StructuredAdapter
+from ingestion.adapters.text_adapter import TextAdapter
 from ingestion.large_file_handler import LargeFileHandler
+from ingestion.upload_limits import BoundedUploadRoute, DocumentLimitExceeded, document_limit
 
 
 from analysis.svacs_intelligence_mapper import (SVACSIntelligenceMapper)
@@ -7638,7 +7644,9 @@ def health():
         }
     }
 
-@app.post("/api/ingest", response_model=IngestionResponse, dependencies=[Depends(require_real_user)])
+upload_router = APIRouter(route_class=BoundedUploadRoute)
+
+@upload_router.post("/api/ingest", response_model=IngestionResponse, dependencies=[Depends(require_real_user)])
 async def ingest_file(file: UploadFile = File(...)):
     """Canonical multimodal ingestion endpoint."""
 
@@ -7659,16 +7667,17 @@ async def ingest_file(file: UploadFile = File(...)):
             stored_upload = await LargeFileHandler.store_upload(
                 upload=file,
                 filename=filename,
+                max_size=document_limit(),
             )
-        except ValueError as e:
+        except DocumentLimitExceeded as e:
             raise HTTPException(
                 status_code=413,
                 detail=str(e),
             )
-        except Exception as e:
+        except OSError:
             raise HTTPException(
                 status_code=500,
-                detail=f"Failed to store uploaded file: {str(e)}",
+                detail="Failed to store uploaded file",
             )
 
         file_path = stored_upload.file_path
@@ -7738,220 +7747,38 @@ async def ingest_file(file: UploadFile = File(...)):
         # LargeFileHandler already consumed the UploadFile stream
         # and persisted it to file_path.
         # ---------------------------------------------------------
-        extracted_content = None
-        processing_status = "failed"
+        formats = {
+            "pdf": (DocumentPdfAdapter.extract_from_path, "INVALID_PDF"),
+            "docx": (DocumentDocxAdapter.extract_from_path, "INVALID_DOCX"),
+            "txt": (TextAdapter.extract, "INVALID_TXT"),
+            "markdown": (MarkdownAdapter.extract, "INVALID_MARKDOWN"),
+            "json": (StructuredAdapter.extract_json, "INVALID_JSON"),
+            "csv": (StructuredAdapter.extract_csv, "INVALID_CSV"),
+        }
+        extract, error_code = formats[detected_format]
 
-        if selected_route == "document_pdf_adapter":
-
-            from ingestion.adapters.document_pdf_adapter import (
-                DocumentPdfAdapter,
+        try:
+            if detected_format in {"pdf", "docx"}:
+                adapter_result = extract(file_path, filename)
+            else:
+                with open(file_path, "rb") as stored_file:
+                    adapter_result = extract(stored_file.read(size_bytes), filename)
+            extracted_content = adapter_result["content"]
+            processing_status = "success"
+        except DocumentLimitExceeded as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except (ValueError, OSError, RecursionError):
+            return JSONResponse(
+                status_code=400,
+                content=RuntimeErrorResponse.build(
+                    trace_id=trace_id,
+                    error_code=error_code,
+                    message=f"Failed to parse {detected_format.upper()}",
+                    stage="ingestion",
+                    failed_step=selected_route,
+                    source_type=detected_format,
+                ),
             )
-
-            try:
-                adapter_result = DocumentPdfAdapter.extract_from_path(
-                    file_path,
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_PDF",
-                        message=f"Failed to parse PDF: {str(e)}",
-                        stage="ingestion",
-                        failed_step="document_pdf_adapter",
-                        source_type="pdf",
-                    ),
-                )
-
-        elif selected_route == "document_docx_adapter":
-
-            from ingestion.adapters.document_docx_adapter import (
-                DocumentDocxAdapter,
-            )
-
-            try:
-                # Prefer path-based extraction when available.
-                if hasattr(DocumentDocxAdapter, "extract_from_path"):
-                    adapter_result = DocumentDocxAdapter.extract_from_path(
-                        file_path,
-                        filename,
-                    )
-                else:
-                    # Compatibility fallback for the current adapter.
-                    #
-                    # This reads the stored file in bounded chunks rather
-                    # than consuming the original UploadFile stream.
-                    content = bytearray()
-
-                    with open(file_path, "rb") as stored_file:
-                        while True:
-                            chunk = stored_file.read(
-                                LargeFileHandler.DEFAULT_CHUNK_SIZE
-                            )
-
-                            if not chunk:
-                                break
-
-                            content.extend(chunk)
-
-                    adapter_result = DocumentDocxAdapter.extract(
-                        bytes(content),
-                        filename,
-                    )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_DOCX",
-                        message=f"Failed to parse DOCX: {str(e)}",
-                        stage="ingestion",
-                        failed_step="document_docx_adapter",
-                        source_type="docx",
-                    ),
-                )
-
-        elif selected_route == "text_adapter":
-
-            from ingestion.adapters.text_adapter import TextAdapter
-
-            try:
-                # Read from the stored file, not UploadFile.
-                #
-                # The adapter currently accepts bytes, so this is a
-                # compatibility path. For true GB-scale TXT support,
-                # TextAdapter should eventually expose extract_from_path().
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = TextAdapter.extract(
-                    bytes(content),
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_TXT",
-                        message=f"Failed to parse TXT: {str(e)}",
-                        stage="ingestion",
-                        failed_step="text_adapter",
-                        source_type="txt",
-                    ),
-                )
-
-        elif selected_route == "markdown_adapter":
-
-            from ingestion.adapters.markdown_adapter import MarkdownAdapter
-
-            try:
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = MarkdownAdapter.extract(
-                    bytes(content),
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_MARKDOWN",
-                        message=f"Failed to parse Markdown: {str(e)}",
-                        stage="ingestion",
-                        failed_step="markdown_adapter",
-                        source_type="markdown",
-                    ),
-                )
-
-        elif selected_route == "structured_adapter":
-
-            from ingestion.adapters.structured_adapter import StructuredAdapter
-
-            try:
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = StructuredAdapter.extract(
-                    bytes(content),
-                    filename,
-                    format_type=detected_format,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                error_code = (
-                    "INVALID_JSON"
-                    if detected_format == "json"
-                    else "INVALID_CSV"
-                )
-
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code=error_code,
-                        message=(
-                            f"Failed to parse "
-                            f"{detected_format.upper()}: {str(e)}"
-                        ),
-                        stage="ingestion",
-                        failed_step="structured_adapter",
-                        source_type=detected_format,
-                    ),
-                )
 
         # ---------------------------------------------------------
         # 6. Intelligence integration
@@ -7963,7 +7790,9 @@ async def ingest_file(file: UploadFile = File(...)):
         )
 
         try:
-            canonical_intelligence = ManualIntelligenceService().process(
+            canonical_intelligence = ManualIntelligenceService(
+                nlp_chunk_threshold=ManualIntelligenceService.NLP_CHUNK_SIZE,
+            ).process(
                 content=text_for_intel,
                 source=selected_route,
             )
@@ -8054,13 +7883,6 @@ async def ingest_file(file: UploadFile = File(...)):
         }
 
         try:
-            import inspect
-            print(
-                "🔥 BucketClient file:",
-                inspect.getfile(BucketClient),
-                flush=True
-            )
-
             bucket_artifact = BucketClient().store_artifact(
                 bucket_metadata
             )
@@ -8123,6 +7945,9 @@ async def ingest_file(file: UploadFile = File(...)):
                     f"Failed to remove temporary file "
                     f"{file_path}: {cleanup_error}"
                 )
+
+
+app.include_router(upload_router)
 
 
 @app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse, dependencies=[Depends(require_read_access)])
