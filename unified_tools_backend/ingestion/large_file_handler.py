@@ -7,6 +7,8 @@ from typing import Optional
 
 from fastapi import UploadFile
 
+from ingestion.upload_limits import DocumentLimitExceeded
+
 
 @dataclass
 class StoredUpload:
@@ -30,7 +32,7 @@ class LargeFileHandler:
     - Bounded upload memory usage
     """
 
-    DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB
+    DEFAULT_CHUNK_SIZE = 256 * 1024
 
     DEFAULT_MAX_SIZE = 5 * 1024 * 1024 * 1024  # 5 GB
 
@@ -58,6 +60,7 @@ class LargeFileHandler:
             mode="wb",
             suffix=suffix,
             prefix="samachar_ingest_",
+            dir=os.getenv("SAMACHAR_UPLOAD_TEMP_DIR") or None,
             delete=False,
         )
 
@@ -75,7 +78,7 @@ class LargeFileHandler:
 
                     total_size += len(chunk)
                     if total_size > max_size:
-                        raise ValueError(f"File exceeds maximum allowed size of {max_size} bytes")
+                        raise DocumentLimitExceeded(f"File exceeds maximum allowed size of {max_size} bytes")
 
                     temp_file.write(chunk)
                     sha256.update(chunk)

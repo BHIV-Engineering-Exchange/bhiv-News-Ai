@@ -4,6 +4,8 @@ import json
 import logging
 from typing import Dict, Any, Optional
 
+from ingestion.upload_limits import BoundedText
+
 logger = logging.getLogger(__name__)
 
 
@@ -37,7 +39,10 @@ class StructuredAdapter:
 
         # Create human-readable and NLP-friendly text representation
         if isinstance(parsed_data, (dict, list)):
-            text_repr = json.dumps(parsed_data, indent=2, ensure_ascii=False)
+            with BoundedText() as formatted:
+                for part in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(parsed_data):
+                    formatted.write(part)
+                text_repr = formatted.getvalue()
         else:
             text_repr = str(parsed_data)
 
@@ -76,7 +81,7 @@ class StructuredAdapter:
             raise ValueError("Empty CSV content")
 
         try:
-            reader = csv.reader(io.StringIO(text))
+            reader = csv.reader(io.StringIO(text, newline=""), strict=True)
             all_rows = [row for row in reader if any(cell.strip() for cell in row)]
         except Exception as e:
             raise ValueError(f"Failed to parse CSV: {str(e)}")
@@ -88,20 +93,18 @@ class StructuredAdapter:
         data_rows = all_rows[1:]
 
         # Build normalized textual representation for intelligence engine
-        text_lines = [f"CSV Table: {filename}"]
-        text_lines.append(f"Headers: {', '.join(headers)}")
-
-        if data_rows:
+        with BoundedText() as formatted:
+            formatted.write(f"CSV Table: {filename}\nHeaders: {', '.join(headers)}")
+            if not data_rows:
+                formatted.write("\nNo additional data rows.")
             for idx, row in enumerate(data_rows, start=1):
-                row_items = []
+                formatted.write(f"\nRow {idx}: ")
                 for h_idx, cell in enumerate(row):
                     header_name = headers[h_idx] if h_idx < len(headers) else f"Column_{h_idx + 1}"
-                    row_items.append(f"{header_name}: {cell.strip()}")
-                text_lines.append(f"Row {idx}: {', '.join(row_items)}")
-        else:
-            text_lines.append("No additional data rows.")
-
-        text_repr = "\n".join(text_lines)
+                    if h_idx:
+                        formatted.write(", ")
+                    formatted.write(f"{header_name}: {cell.strip()}")
+            text_repr = formatted.getvalue()
 
         return {
             "format": "csv",
