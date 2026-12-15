@@ -301,3 +301,12 @@ def test_valid_claims_require_the_configured_signing_key(client, issuer_token):
     token = issuer_token(signing_key=other_key)
     response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
+
+
+def test_guptachar_accepts_only_rs256(client, issuer_token, issuer_key):
+    valid_token = issuer_token()
+    claims = jwt.decode(valid_token, issuer_key.public_key(), algorithms=["RS256"], audience="assurance-audience")
+    for algorithm, key in [("RS384", issuer_key), ("none", None)]:
+        token = jwt.encode(claims, key, algorithm=algorithm)
+        response = client.post("/api/v1/guptachar/query", json={}, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 401

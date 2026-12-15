@@ -23,6 +23,7 @@ The [release configuration guide](guptachar_release_configuration.md) describes 
 | --- | --- |
 | Restricted requests with a missing, invalid or expired identity | HTTP 401 |
 | Valid JWT with wrong issuer or audience, a different signing key, a future `nbf` or an invalid date claim | HTTP 401 in application tests |
+| Unexpected signing algorithm or unsigned token | HTTP 401 in application tests |
 | Missing or malformed issuer key | HTTP 401 in application tests |
 | Public token or properly signed token with insufficient or malformed permissions | HTTP 403 |
 | Owner with operation permission | Restricted ingest and retrieval returned HTTP 200, including retrieval after restart |
@@ -35,6 +36,6 @@ The loopback runner verifies audit timestamps, actor, operation, decision, trace
 
 ## Reproduction and handoff
 
-- From `unified_tools_backend`, run `python -m pytest -q -rs tests/test_guptachar_boundary.py tests/test_quantum_bridge.py tests/test_convergence_boundaries.py tests/test_output_store.py tests/test_replay_store.py tests/test_cyber_kavach_and_durability.py`. Local run produced 58 passed and one skip because the live Kavach companion checkout was unavailable.
+- From `unified_tools_backend`, run `python -m pytest -q -rs tests/test_guptachar_boundary.py tests/test_quantum_bridge.py tests/test_convergence_boundaries.py tests/test_output_store.py tests/test_replay_store.py tests/test_cyber_kavach_and_durability.py`. Local run produced 59 passed and one skip because the live Kavach companion checkout was unavailable.
 - Run `python tests/verify_guptachar_local.py`. Nine loopback HTTP checks passed and their audit IDs were correlated across two backend processes. The runner uses synthetic data and ephemeral local signing material.
 - **External blocker.** The approved staging URL, deployed revision, access workflow for scoped test identities, approved storage/export configuration and synthetic staging dataset have yet to be supplied. Ganesh and the staging/identity owners provide these, then Ishan records the actual HTTP matrix and audit correlation. Until that evidence is available, the release verdict is `STAGING_VERIFICATION_PENDING`.
