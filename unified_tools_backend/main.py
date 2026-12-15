@@ -23,6 +23,7 @@ import requests
 from bs4 import BeautifulSoup
 import openai
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 import json
 import asyncio
@@ -51,8 +52,20 @@ from auth.bhiv_auth import (
     get_jwt_secret,
     get_optional_user,
     require_auth,
+    require_guptachar_clearance,
     require_read_access,
     require_real_user,
+)
+from governance import GuptacharGovernanceService, get_guptachar_storage_root
+from quantum_bridge import (
+    QCGClient,
+    QCGError,
+    QCGHardwareBlockedError,
+    QCGValidationError,
+    QuantumBridgeRequest,
+    QuantumBridgeService,
+    TranslationError,
+    is_quantum_bridge_enabled,
 )
 
 load_dotenv()
@@ -126,14 +139,33 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https:;"
         response.headers["X-Request-ID"] = request_id
 
+        elapsed_seconds = time.perf_counter() - started_at
         if path in INGESTION_LOG_PATHS:
             logger.info(
                 "Samachar request completed endpoint=%s request_id=%s status=%s processing_time_ms=%d",
                 path,
                 request_id,
                 response.status_code,
-                (time.perf_counter() - started_at) * 1000,
+                elapsed_seconds * 1000,
             )
+        if path.startswith("/api/") and path != "/api/v1/telemetry":
+            try:
+                from database import get_db, is_db_ready
+                if is_db_ready():
+                    actor_id = None
+                    try:
+                        actor = get_optional_user(request)
+                        actor_id = actor.get("user_id") if isinstance(actor, dict) else None
+                    except Exception:
+                        actor_id = None
+                    get_db().log_api_usage(
+                        endpoint=path,
+                        user_id=actor_id,
+                        response_status=response.status_code,
+                        response_time=round(elapsed_seconds, 4),
+                    )
+            except Exception:
+                pass
         return response
 
 # Add security headers middleware
@@ -6397,54 +6429,67 @@ async def fast_news_workflow(request: Dict[str, Any]):
 
         start_total = time.time()
 
-        # Step 1: Fast Scraping (with timeout)
+        # Step 1: Fast Scraping (with timeout, no demo article substitution)
+        start_time = time.time()
         try:
-            start_time = time.time()
             scraped_data = await asyncio.wait_for(
                 ScrapingService.scrape_website(url, max_pages=1),
                 timeout=10.0
             )
             workflow_result["processing_time"]["scraping"] = round(time.time() - start_time, 2)
             workflow_result["workflow_steps"].append("scraping")
+            if not scraped_data or not scraped_data.get("content"):
+                return UnifiedResponse(
+                    success=False,
+                    data=workflow_result,
+                    message="Fast workflow failed at scraping step: No content extracted",
+                    timestamp=datetime.now().isoformat()
+                )
             workflow_result["scraped_data"] = scraped_data
             workflow_result["steps_completed"] += 1
-        except asyncio.TimeoutError:
-            # Fallback data
-            workflow_result["scraped_data"] = {
-                "title": "Demo News Article",
-                "content": "This is a demo article for the Blackhole Infiverse LLP system.",
-                "summary": "Demo content for testing",
-                "source": "Demo Source"
-            }
-            workflow_result["processing_time"]["scraping"] = 10.0
-            workflow_result["workflow_steps"].append("scraping")
-            workflow_result["steps_completed"] += 1
+        except Exception as scrape_err:
+            workflow_result["processing_time"]["scraping"] = round(time.time() - start_time, 2)
+            return UnifiedResponse(
+                success=False,
+                data={**workflow_result, "error": str(scrape_err)},
+                message=f"Fast workflow failed at scraping step: {str(scrape_err)}",
+                timestamp=datetime.now().isoformat()
+            )
 
-        # Step 2: Fast Vetting (simplified)
+        # Step 2: Real Vetting via VettingService
         start_time = time.time()
+        vetting_payload = {
+            "title": scraped_data.get("title", ""),
+            "content": scraped_data.get("content", ""),
+            "url": url,
+            "source": scraped_data.get("source", ""),
+        }
+        vetting_result = await VettingService.vet_content(
+            vetting_payload,
+            {"check_sources": True, "check_bias": True, "check_authenticity": True},
+        )
+        authenticity_analysis = vetting_result.get("authenticity_analysis", {})
+        authenticity_score = authenticity_analysis.get("authenticity_score", 0)
         workflow_result["vetting_results"] = {
-            "authenticity_score": 88,
-            "authenticity_analysis": {
-                "authenticity_score": 88,
-                "authenticity_level": "HIGH",
-                "recommendation": "Highly credible source",
-                "confidence": 0.9
-            }
+            "authenticity_score": authenticity_score,
+            "credibility_rating": authenticity_analysis.get("credibility_rating", "Unknown"),
+            "is_reliable": authenticity_score > 60,
+            "authenticity_analysis": authenticity_analysis,
         }
         workflow_result["processing_time"]["vetting"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("vetting")
         workflow_result["steps_completed"] += 1
 
-        # Step 3: Fast Summary (heuristic)
+        # Step 3: Fast Summary (extractive lead from scraped content)
         start_time = time.time()
         content = workflow_result["scraped_data"].get("content", "")
-        summary_text = content[:150] + "..." if len(content) > 150 else content
+        summary_text = content[:280] + "..." if len(content) > 280 else content
 
         workflow_result["summary"] = {
             "text": summary_text,
             "summary": summary_text,
-            "model": "heuristic-fast",
-            "compression_ratio": 0.5
+            "model": "extractive-lead",
+            "compression_ratio": round(len(summary_text) / len(content), 2) if content else 0.0
         }
         workflow_result["processing_time"]["summarization"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("summarization")
@@ -6463,26 +6508,19 @@ async def fast_news_workflow(request: Dict[str, Any]):
         workflow_result["workflow_steps"].append("prompt_generation")
         workflow_result["steps_completed"] += 1
 
-        # Step 5: Fast Video Search (demo data)
+        # Step 5: Real Video Search (returns empty list when external provider unavailable)
         start_time = time.time()
+        try:
+            video_search_result = await asyncio.wait_for(
+                VideoService.search_videos(title, max_results=3),
+                timeout=8.0,
+            )
+            found_videos = video_search_result.get("videos", []) if isinstance(video_search_result, dict) else []
+        except Exception:
+            found_videos = []
         workflow_result["sidebar_videos"] = {
-            "videos": [
-                {
-                    "title": "Related News Video 1",
-                    "thumbnail": "https://via.placeholder.com/320x180/1a1a1a/ffffff?text=Video+1",
-                    "duration": "3:24",
-                    "views": "1.2K",
-                    "source": "News Channel"
-                },
-                {
-                    "title": "Related News Video 2",
-                    "thumbnail": "https://via.placeholder.com/320x180/2a2a2a/ffffff?text=Video+2",
-                    "duration": "5:17",
-                    "views": "856",
-                    "source": "Breaking News"
-                }
-            ],
-            "total_found": 2
+            "videos": found_videos,
+            "total_found": len(found_videos),
         }
         workflow_result["processing_time"]["video_search"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("video_search")
@@ -8243,6 +8281,480 @@ async def get_intelligence_by_trace_id(trace_id: str):
         canonical_intelligence=canonical_intelligence,
         bucket_artifact=bucket_artifact,
     )
+
+
+# ==========================================================
+# Samachar Optional Quantum Bridge v1 (BHIV QCG Gateway)
+# ==========================================================
+
+@app.get("/api/v1/quantum/backends", dependencies=[Depends(require_read_access)])
+async def get_quantum_backends():
+    """
+    Discover available BHIV QCG backends honestly.
+    Never blocks or breaks classical Samachar pipelines when QCG is disabled/unreachable.
+    """
+    if not is_quantum_bridge_enabled():
+        return {
+            "enabled": False,
+            "qcg_reachable": False,
+            "classical_first_preserved": True,
+            "backends": None,
+            "message": "Quantum Bridge is disabled by QCG_ENABLE_QUANTUM_BRIDGE",
+        }
+
+    try:
+        client = QCGClient()
+        backends = client.get_backends()
+        return {
+            "enabled": True,
+            "qcg_reachable": True,
+            "classical_first_preserved": True,
+            "qcg_base_url": client.base_url,
+            "backends": backends,
+        }
+    except QCGError as exc:
+        return {
+            "enabled": True,
+            "qcg_reachable": False,
+            "classical_first_preserved": True,
+            "error": str(exc),
+            "backends": None,
+        }
+
+
+@app.post("/api/v1/quantum/bridge", dependencies=[Depends(require_real_user)])
+async def run_quantum_bridge(
+    request: QuantumBridgeRequest,
+    http_request: Request,
+):
+    """
+    Execute an explicitly eligible Samachar signal/QASM workload via BHIV QCG
+    with deterministic OpenQASM 3.0 translation, certificate capture, OutputStore
+    persistence, and classical fallback.
+    """
+    request_trace_id = f"SAM-QBG-{uuid.uuid4().hex[:12]}"
+    try:
+        service = QuantumBridgeService()
+        return service.execute(request)
+    except TranslationError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=422,
+            error_code="QUANTUM_BRIDGE_TRANSLATION_ERROR",
+            message=str(exc),
+            stage="quantum_translation",
+            failed_step="Workload Translation",
+            source_type="quantum_bridge",
+        )
+    except QCGValidationError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=422,
+            error_code="QCG_VALIDATION_FAILED",
+            message=str(exc),
+            stage="quantum_validation",
+            failed_step="QCG OpenQASM Validation",
+            source_type="quantum_bridge",
+        )
+    except QCGHardwareBlockedError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=503,
+            error_code="QUANTUM_HARDWARE_BLOCKED",
+            message=str(exc),
+            stage="quantum_execution",
+            failed_step="QCG Hardware Availability Gate",
+            source_type="quantum_bridge",
+        )
+    except Exception as exc:
+        logger.error(
+            "Quantum Bridge failed request_id=%s trace_id=%s",
+            http_request.state.request_id,
+            request_trace_id,
+            exc_info=True,
+        )
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=500,
+            error_code="QUANTUM_BRIDGE_FAILED",
+            message=f"Quantum Bridge execution failed: {type(exc).__name__}",
+            stage="quantum_bridge",
+            failed_step="Quantum Bridge Orchestration",
+            source_type="quantum_bridge",
+        )
+
+
+@app.get("/api/v1/quantum/bridge/{trace_id}", dependencies=[Depends(require_read_access)])
+async def get_quantum_bridge_result(trace_id: str):
+    """
+    Retrieve persisted Quantum Bridge result and QCG certificate by trace_id from OutputStore.
+    """
+    clean_trace_id = (trace_id or "").strip()
+    try:
+        result, manifest = OutputStore().read_by_trace_id(clean_trace_id)
+        return {
+            "status": "success",
+            "trace_id": clean_trace_id,
+            "manifest": manifest,
+            "result": result,
+        }
+    except OutputNotFoundError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=404,
+            error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Lookup",
+            source_type="quantum_bridge",
+        )
+    except (OutputIntegrityError, OutputStoreError) as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=500,
+            error_code="QUANTUM_BRIDGE_INTEGRITY_ERROR",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Integrity Verification",
+            source_type="quantum_bridge",
+        )
+
+
+# ==========================================================
+# Samachar Live Telemetry & Feed Endpoints (Real Runtime Data)
+# ==========================================================
+
+def _load_public_output_store_items(limit: int = 25) -> List[Dict[str, Any]]:
+    store = OutputStore()
+    intel_dir = store.intelligence_root
+    if not intel_dir.is_dir():
+        return []
+    entries: List[Dict[str, Any]] = []
+    for trace_dir in sorted(intel_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not trace_dir.is_dir():
+            continue
+        result_file = trace_dir / "result.json"
+        if not result_file.is_file():
+            continue
+        try:
+            record = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        # Never expose sensitive/Guptachar items via Samachar public live feed.
+        if record.get("boundary") == "guptachar" or record.get("route") == "guptachar":
+            continue
+        entries.append(record)
+        if len(entries) >= limit:
+            break
+    return entries
+
+
+@app.get("/api/v1/telemetry", dependencies=[Depends(require_read_access)])
+async def get_system_telemetry():
+    """Real backend telemetry aggregated from DatabaseManager, OutputStore, and ReplayStore."""
+    from database import get_db, is_db_ready
+    from runtime.replay_store import ReplayStore
+
+    db_stats = {
+        "total_requests": 0,
+        "success_count": 0,
+        "failure_count": 0,
+        "success_rate": 0.0,
+        "avg_response_time": 0.0,
+        "active_users": 0,
+        "unique_endpoints": 0,
+        "endpoints": [],
+    }
+    recent_activity: List[Dict[str, Any]] = []
+    scraped_news_count = 0
+    db_connected = is_db_ready()
+    db_type = "sqlite" if not (os.getenv("MONGODB_URL") or "").strip() else "mongodb"
+
+    if db_connected:
+        try:
+            db = get_db()
+            db_stats = db.get_api_usage_stats(days=7)
+            recent_activity = db.get_recent_api_usage(limit=10)
+            scraped_news_count = db.get_scraped_news_count()
+        except Exception:
+            db_connected = False
+
+    output_root = OutputStore().intelligence_root
+    stored_traces_count = (
+        sum(1 for entry in output_root.iterdir() if entry.is_dir() and (entry / "result.json").is_file())
+        if output_root.is_dir()
+        else 0
+    )
+
+    bucket_configured = bool((os.getenv("BUCKET_URL") or "").strip())
+    vision_configured = bool((os.getenv("VISION_RUNTIME_URL") or "").strip())
+
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "metrics": {
+            "total_analyses": db_stats["total_requests"],
+            "success_rate": db_stats["success_rate"],
+            "avg_processing_time_s": db_stats["avg_response_time"],
+            "active_users": db_stats["active_users"],
+            "scraped_news_count": scraped_news_count,
+            "stored_intelligence_traces": stored_traces_count,
+            "replay_store_entries": ReplayStore.count(),
+        },
+        "recent_activity": recent_activity,
+        "endpoint_breakdown": db_stats["endpoints"],
+        "services": [
+            {
+                "service": f"Persistence ({db_type.upper()})",
+                "status": "online" if db_connected else "offline",
+                "detail": f"{scraped_news_count} scraped items",
+            },
+            {
+                "service": "OutputStore & ReplayStore",
+                "status": "online",
+                "detail": f"{stored_traces_count} traces / {ReplayStore.count()} replays",
+            },
+            {
+                "service": "Quantum Bridge (QCG)",
+                "status": "enabled" if is_quantum_bridge_enabled() else "disabled",
+                "detail": (os.getenv("QCG_BASE_URL") or "https://qsutra.blackholeinfiverse.com").strip(),
+            },
+            {
+                "service": "Bucket Storage",
+                "status": "configured" if bucket_configured else "unconfigured",
+                "detail": "BUCKET_URL set" if bucket_configured else "Local OutputStore fallback",
+            },
+            {
+                "service": "Vision Runtime",
+                "status": "configured" if vision_configured else "unconfigured",
+                "detail": "VISION_RUNTIME_URL set" if vision_configured else "Offline / not configured",
+            },
+        ],
+    }
+
+
+@app.get("/api/v1/live-feed", dependencies=[Depends(require_read_access)])
+async def get_live_intelligence_feed():
+    """
+    Real Samachar public feed combining persisted scraped news, public OutputStore
+    intelligence traces, and Sankalp exports (clearly tagged by origin).
+    """
+    from database import get_db, is_db_ready
+
+    items: List[Dict[str, Any]] = []
+
+    if is_db_ready():
+        try:
+            for row in get_db().get_scraped_news(limit=30):
+                content_val = row.get("content")
+                parsed = {}
+                if isinstance(content_val, str) and content_val.strip().startswith("{"):
+                    try:
+                        parsed = json.loads(content_val)
+                    except json.JSONDecodeError:
+                        parsed = {}
+                elif isinstance(content_val, dict):
+                    parsed = content_val
+                title = parsed.get("title") or row.get("url") or f"Scraped Item {row.get('id')}"
+                description = parsed.get("description") or parsed.get("summary") or (
+                    content_val if isinstance(content_val, str) and not parsed else ""
+                )
+                items.append({
+                    "id": str(row.get("id") or ""),
+                    "title": str(title),
+                    "description": str(description),
+                    "summary": str(parsed.get("summary") or description or ""),
+                    "url": str(row.get("url") or ""),
+                    "source": str(parsed.get("source") or "Samachar DB"),
+                    "category": str(row.get("category") or "general"),
+                    "timestamp": str(row.get("scrapedAt") or ""),
+                    "origin": "scraped_db",
+                })
+        except Exception:
+            pass
+
+    for trace in _load_public_output_store_items(limit=20):
+        trace_id = str(trace.get("trace_id") or "")
+        source_obj = trace.get("source") if isinstance(trace.get("source"), dict) else {}
+        intel_obj = trace.get("intelligence") if isinstance(trace.get("intelligence"), dict) else {}
+        summary_text = (
+            intel_obj.get("summary")
+            or trace.get("summary")
+            or f"Processed {trace.get('workload_type') or source_obj.get('input_type') or 'intelligence'} trace"
+        )
+        items.append({
+            "id": trace_id,
+            "title": str(trace.get("workload_id") or source_obj.get("filename") or trace_id),
+            "description": str(summary_text),
+            "summary": str(summary_text),
+            "url": "",
+            "source": str(source_obj.get("submitted_by") or trace.get("bridge_status") or "OutputStore"),
+            "category": str(source_obj.get("input_type") or "intelligence"),
+            "timestamp": str(trace.get("created_at") or ""),
+            "origin": "output_store",
+        })
+
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    weekly_path = os.path.join(project_root, "sankalp-insight-node", "exports", "weekly_report.json")
+    sankalp_generated_at = None
+    if os.path.isfile(weekly_path):
+        try:
+            weekly = json.loads(Path(weekly_path).read_text(encoding="utf-8"))
+            sankalp_generated_at = weekly.get("generated_at")
+            for s_item in weekly.get("items", []):
+                if not isinstance(s_item, dict):
+                    continue
+                items.append({
+                    **s_item,
+                    "origin": "sankalp_export",
+                })
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    return {
+        "success": True,
+        "count": len(items),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "sankalp_snapshot_generated_at": sankalp_generated_at,
+        "items": items,
+    }
+
+
+# ==========================================================
+# Samachar (Public) vs. Guptachar (Sensitive) Boundary Routes
+# ==========================================================
+
+class SamacharQueryRequest(BaseModel):
+    geo: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    min_truth_level: Optional[int] = None
+    signal_type: Optional[str] = None
+    conflict_flag: Optional[bool] = None
+    registry: str = "demo"
+
+
+class GuptacharIngestRequest(BaseModel):
+    summary: str
+    geo: str
+    signal_type: str = "high"
+    timestamp: Optional[str] = None
+    sources: List[Dict[str, Any]] = []
+    truth_level: Optional[int] = None
+    conflict_flag: bool = False
+    is_sensitive: bool = True
+    event_id: Optional[str] = None
+
+
+@app.post("/api/v1/samachar/query", dependencies=[Depends(require_read_access)])
+async def query_samachar_public(request: SamacharQueryRequest):
+    """
+    Public/open Samachar intelligence query endpoint.
+    Server enforces public_only=True so sensitive/Guptachar records are never exposed.
+    """
+    service = GuptacharGovernanceService()
+    query_dict = request.model_dump(exclude={"registry"}, exclude_none=True)
+    result = service.query(
+        query_dict,
+        public_only=True,
+        registry=request.registry,
+    )
+    result["boundary"] = "samachar"
+    result["public_only"] = True
+    return result
+
+
+@app.post("/api/v1/guptachar/ingest")
+async def ingest_guptachar_sensitive(
+    request: GuptacharIngestRequest,
+    user: Dict[str, Any] = Depends(require_guptachar_clearance),
+):
+    """
+    Sensitive/strategic Guptachar ingestion endpoint.
+    Requires BHIV Auth clearance role and persists into isolated Guptachar storage.
+    """
+    service = GuptacharGovernanceService()
+    try:
+        return service.ingest_sensitive(
+            summary=request.summary,
+            geo=request.geo,
+            signal_type=request.signal_type,
+            timestamp=request.timestamp,
+            sources=request.sources,
+            truth_level=request.truth_level,
+            conflict_flag=request.conflict_flag,
+            is_sensitive=request.is_sensitive,
+            event_id=request.event_id,
+            actor_user=user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/guptachar/query", dependencies=[Depends(require_guptachar_clearance)])
+async def query_guptachar_sensitive(request: SamacharQueryRequest):
+    """
+    Sensitive/strategic Guptachar query endpoint (cleared roles only).
+    Reads isolated Guptachar store plus unredacted intelligence_query registry.
+    """
+    service = GuptacharGovernanceService()
+    query_dict = request.model_dump(exclude={"registry"}, exclude_none=True)
+    result = service.query(
+        query_dict,
+        public_only=False,
+        registry=request.registry,
+    )
+    result["boundary"] = "guptachar"
+    result["public_only"] = False
+    return result
+
+
+@app.get("/api/v1/guptachar/records/{trace_id}", dependencies=[Depends(require_guptachar_clearance)])
+async def get_guptachar_record(trace_id: str):
+    """Retrieve an isolated Guptachar intelligence record by trace_id (cleared roles only)."""
+    clean_trace_id = (trace_id or "").strip()
+    service = GuptacharGovernanceService()
+    try:
+        result, manifest = service.get_record(clean_trace_id)
+        return {
+            "status": "success",
+            "boundary": "guptachar",
+            "trace_id": clean_trace_id,
+            "manifest": manifest,
+            "result": result,
+        }
+    except OutputNotFoundError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=404,
+            error_code="GUPTACHAR_RECORD_NOT_FOUND",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="Isolated OutputStore Lookup",
+            source_type="guptachar",
+        )
+    except PermissionError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=403,
+            error_code="BOUNDARY_VIOLATION",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="Boundary Verification",
+            source_type="guptachar",
+        )
+    except (OutputIntegrityError, OutputStoreError) as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=500,
+            error_code="GUPTACHAR_INTEGRITY_ERROR",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="OutputStore Integrity Verification",
+            source_type="guptachar",
+        )
 
 
 if __name__ == "__main__":

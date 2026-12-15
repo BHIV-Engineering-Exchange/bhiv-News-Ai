@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Header from '../../components/Header'
 import BackendStatus from '../../components/BackendStatus'
-import { checkBackendHealth, getSankalpFeed, type SankalpItem } from '../../lib/api'
+import { checkBackendHealth, getLiveIntelligenceFeed, type LiveFeedItem } from '../../lib/api'
 import { bhivFetch } from '../../lib/bhivFetch'
 import { getSavedNews, removeSavedNews, SavedNewsItem } from '../../lib/newsStorage'
 import { Search, Filter, TrendingUp, Clock, Globe, Newspaper, Trash2, PlayCircle, X } from 'lucide-react'
@@ -96,16 +96,18 @@ export default function NewsFeed() {
 
   const loadNewsFeed = async () => {
     try {
-      const sankalpFeed = await getSankalpFeed()
-      const items = sankalpFeed.items.map((item: SankalpItem) => {
+      const feed = await getLiveIntelligenceFeed()
+      const items = feed.items.map((item: LiveFeedItem) => {
         const title = typeof item.title === 'string' ? item.title : (typeof item.script === 'string' ? item.script.substring(0, 100) : 'Untitled')
-        const description = typeof item.script === 'string' ? item.script : (item.summary_medium || item.summary_short || '')
+        const description = typeof item.description === 'string'
+          ? item.description
+          : (typeof item.script === 'string' ? item.script : (item.summary_medium || item.summary_short || item.summary || ''))
         return {
           id: item.id || `item-${Date.now()}-${Math.random()}`,
           title: String(title || 'Untitled'),
           description: String(description || ''),
-          url: String(item.id || ''),
-          source: String(extractSourceFromUrl(item.id || '') || 'Unknown'),
+          url: String(item.url || item.id || ''),
+          source: String(item.source || extractSourceFromUrl(item.id || '') || 'Unknown'),
           category: String(item.category || 'general'),
           publishedAt: item.timestamp ? formatTimeAgo(item.timestamp) : 'Recently',
           readTime: item.audio_duration ? `${Math.ceil(item.audio_duration)}s audio` : undefined,
@@ -115,7 +117,7 @@ export default function NewsFeed() {
           priority_score: typeof item.priority_score === 'number' ? item.priority_score : 0,
           trend_score: typeof item.trend_score === 'number' ? item.trend_score : 0,
           audio_duration: typeof item.audio_duration === 'number' ? item.audio_duration : 0,
-          isScraped: false
+          isScraped: item.origin === 'scraped_db'
         }
       })
       setNewsItems(items)

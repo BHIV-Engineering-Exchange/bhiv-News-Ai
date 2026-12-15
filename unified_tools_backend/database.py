@@ -332,24 +332,36 @@ class DatabaseManager:
                 try:
                     cur = conn.cursor()
                     cur.execute(
-                        "SELECT COUNT(*), AVG(response_time) FROM api_usage WHERE timestamp >= ?",
+                        "SELECT COUNT(*), AVG(response_time), SUM(CASE WHEN response_status < 400 THEN 1 ELSE 0 END) FROM api_usage WHERE timestamp >= ?",
                         (cutoff_date,)
                     )
                     row = cur.fetchone()
                     total_requests = row[0] or 0
-                    avg_response_time = row[1] or 0
+                    avg_response_time = round(float(row[1] or 0.0), 4)
+                    success_count = int(row[2] or 0)
+                    success_rate = round((success_count / total_requests) * 100.0, 1) if total_requests > 0 else 0.0
 
                     cur.execute(
                         "SELECT endpoint, COUNT(*), AVG(response_time) FROM api_usage WHERE timestamp >= ? GROUP BY endpoint ORDER BY COUNT(*) DESC",
                         (cutoff_date,)
                     )
                     endpoints = [
-                        {"endpoint": r[0], "count": r[1], "avg_time": r[2]} for r in cur.fetchall()
+                        {"endpoint": r[0], "count": r[1], "avg_time": round(float(r[2] or 0.0), 4)} for r in cur.fetchall()
                     ]
+
+                    cur.execute(
+                        "SELECT COUNT(DISTINCT user_id) FROM api_usage WHERE timestamp >= ? AND user_id IS NOT NULL AND user_id != ''",
+                        (cutoff_date,),
+                    )
+                    active_users = int(cur.fetchone()[0] or 0)
 
                     stats = {
                         "total_requests": total_requests,
+                        "success_count": success_count,
+                        "failure_count": max(0, total_requests - success_count),
+                        "success_rate": success_rate,
                         "avg_response_time": avg_response_time,
+                        "active_users": active_users,
                         "unique_endpoints": len(endpoints),
                         "endpoints": endpoints
                     }
@@ -368,15 +380,26 @@ class DatabaseManager:
                         "_id": None,
                         "total_requests": {"$sum": 1},
                         "avg_response_time": {"$avg": "$response_time"},
-                        "unique_endpoints": {"$addToSet": "$endpoint"}
+                        "success_count": {
+                            "$sum": {"$cond": [{"$lt": ["$response_status", 400]}, 1, 0]}
+                        },
+                        "unique_endpoints": {"$addToSet": "$endpoint"},
+                        "unique_users": {"$addToSet": "$user_id"},
                     }
                 }
             ]
             
             result = list(api_usage.aggregate(pipeline))
+            total_requests = result[0]["total_requests"] if result else 0
+            success_count = result[0]["success_count"] if result else 0
+            unique_users = [u for u in (result[0].get("unique_users", []) if result else []) if u]
             stats = {
-                "total_requests": result[0]["total_requests"] if result else 0,
-                "avg_response_time": result[0]["avg_response_time"] if result else 0,
+                "total_requests": total_requests,
+                "success_count": success_count,
+                "failure_count": max(0, total_requests - success_count),
+                "success_rate": round((success_count / total_requests) * 100.0, 1) if total_requests > 0 else 0.0,
+                "avg_response_time": round(float(result[0]["avg_response_time"] or 0.0), 4) if result else 0.0,
+                "active_users": len(unique_users),
                 "unique_endpoints": len(result[0]["unique_endpoints"]) if result else 0,
                 "endpoints": []
             }
@@ -396,14 +419,67 @@ class DatabaseManager:
             
             endpoints = list(api_usage.aggregate(endpoint_pipeline))
             stats["endpoints"] = [
-                {"endpoint": ep["_id"], "count": ep["count"], "avg_time": ep["avg_time"]}
+                {"endpoint": ep["_id"], "count": ep["count"], "avg_time": round(float(ep["avg_time"] or 0.0), 4)}
                 for ep in endpoints
             ]
             
             return stats
         except Exception as e:
             print(f"Error getting API usage stats: {e}")
-            return {"total_requests": 0, "avg_response_time": 0, "unique_endpoints": 0, "endpoints": []}
+            return {
+                "total_requests": 0,
+                "success_count": 0,
+                "failure_count": 0,
+                "success_rate": 0.0,
+                "avg_response_time": 0.0,
+                "active_users": 0,
+                "unique_endpoints": 0,
+                "endpoints": [],
+            }
+
+    def get_recent_api_usage(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Get most recent recorded API activity rows."""
+        try:
+            if self.use_sqlite:
+                conn = self._open_sqlite_connection()
+                try:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT id, endpoint, timestamp, user_id, response_status, response_time FROM api_usage ORDER BY id DESC LIMIT ?",
+                        (limit,),
+                    )
+                    return [
+                        {
+                            "id": r[0],
+                            "endpoint": r[1],
+                            "timestamp": r[2],
+                            "user_id": r[3],
+                            "response_status": r[4],
+                            "response_time": round(float(r[5] or 0.0), 4),
+                            "status": "completed" if int(r[4] or 500) < 400 else "failed",
+                        }
+                        for r in cur.fetchall()
+                    ]
+                finally:
+                    self._close_sqlite_connection(conn)
+
+            cursor = self.db["api_usage"].find({}).sort("timestamp", -1).limit(limit)
+            rows: List[Dict[str, Any]] = []
+            for idx, doc in enumerate(cursor):
+                status_code = int(doc.get("response_status") or 500)
+                rows.append({
+                    "id": str(doc.get("_id") or idx),
+                    "endpoint": doc.get("endpoint"),
+                    "timestamp": doc.get("timestamp"),
+                    "user_id": doc.get("user_id"),
+                    "response_status": status_code,
+                    "response_time": round(float(doc.get("response_time") or 0.0), 4),
+                    "status": "completed" if status_code < 400 else "failed",
+                })
+            return rows
+        except Exception as e:
+            print(f"Error getting recent API usage: {e}")
+            return []
     
     def cleanup_old_data(self, days: int = 30) -> int:
         """Clean up old scraped news and API usage data"""

@@ -6,13 +6,17 @@ interface WebSocketMessage {
     timestamp: string
 }
 
-export function useWebSocket(url: string) {
-    const [status, setStatus] = useState<'connecting' | 'open' | 'closed' | 'error'>('connecting')
+export function useWebSocket(url: string | null) {
+    const [status, setStatus] = useState<'connecting' | 'open' | 'closed' | 'error'>(url ? 'connecting' : 'closed')
     const [messages, setMessages] = useState<WebSocketMessage[]>([])
     const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null)
     const socketRef = useRef<WebSocket | null>(null)
 
     const connect = useCallback(() => {
+        if (!url) {
+            setStatus('closed')
+            return
+        }
         try {
             console.log(`🔌 Connecting to WebSocket: ${url}`)
             const socket = new WebSocket(url)
@@ -65,8 +69,6 @@ export function useWebSocket(url: string) {
     const sendMessage = useCallback((type: string, data: any) => {
         if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
             socketRef.current.send(JSON.stringify({ type, ...data }))
-        } else {
-            console.warn('WebSocket not open. Cannot send message.')
         }
     }, [])
 

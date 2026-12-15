@@ -1,34 +1,19 @@
-# Git Changes
+# GC Alignment - Governance, Boundaries & Execution Legitimacy
 
-## Major Files Modified
+## Enforced Boundaries
 
-### Runtime Integration
+1. **Authentication & Authorization (`auth/bhiv_auth.py` & `lib/bhivServerAuth.ts`):**
+   - Unified `blackhole_token` cookie (`HttpOnly`) + `Bearer` HS256 JWT verification across FastAPI and Next.js routes.
+   - Enforces `allowedApps` containing `"samachar"` and rejects revoked `lifecycle_status` (`SUSPENDED`, `WITHDRAWN`, `INACTIVE`, `REVOKED`) with HTTP `403`.
+   - Supports Option A Guest Mode (`isGuest: true` reads allowed, writes blocked with `403 { "code": "signin_required" }`) and Option B Strict Mode (`BHIV_AUTH_STRICT=true`).
+   - Wildcard `"*"` and `"null"` origins removed from credentialed CORS middleware in `main.py` and `next.config.js`.
 
-- analysis/vision_runtime_client.py
-- analysis/vision_intelligence_service.py
+2. **Public vs. Sensitive Data Governance (`governance/samachar_guptachar.py`):**
+   - `require_guptachar_clearance` checks explicit role clearance (`GUPTACHAR_ALLOWED_ROLES`: default `admin, superadmin, guptachar, strategic_intel, analyst_cleared`) and returns `403 clearance_required` for standard Samachar users.
+   - `POST /api/v1/samachar/query` hardcodes `public_only=True` server-side regardless of request payload.
+   - Guptachar ingestion writes strictly to isolated `GUPTACHAR_STORAGE_ROOT` (`output_guptachar/`) and never enters public `OUTPUT_STORAGE_ROOT` or `GET /api/v1/live-feed`.
 
-### Replay
-
-- runtime/replay_store.py
-
-### Execution Lifecycle
-
-- api/main.py
-- analysis/vision_intelligence_service.py
-
-### Canonical Intelligence
-
-- analysis/svacs_intelligence_mapper.py
-
----
-
-## Primary Engineering Changes
-
-- Production Vision Runtime integration
-- Execution ID propagation
-- Trace ID preservation
-- Replay continuity
-- OCR normalization
-- Processing trace generation
-- Runtime metrics
-- Canonical intelligence preservation
+3. **Quantum Truth & Fallback Legitimacy (`quantum_bridge/`):**
+   - Simulator runs are labeled explicitly (`is_simulator: true`, `physical_qpu_execution_verified: false`).
+   - Requests with `requires_live_hardware=True` fail closed (`503 QUANTUM_HARDWARE_BLOCKED`) whenever live QPU backends are unavailable or if upstream QCG downgrades classification from `QUANTUM_LIVE`.
+   - Classical fallback sets `classification: "CLASSICAL_FALLBACK"`, `counts: null`, and never fabricates measurement distributions.

@@ -415,6 +415,98 @@ export async function getAudioAvailability(newsId: string): Promise<{ available:
   }
 }
 
+export interface DashboardTelemetryResponse {
+  status: string
+  timestamp: string
+  metrics: {
+    total_analyses: number
+    success_rate: number
+    avg_processing_time_s: number
+    active_users: number
+    scraped_news_count: number
+    stored_intelligence_traces: number
+    replay_store_entries: number
+  }
+  recent_activity: Array<{
+    id: number | string
+    endpoint: string
+    timestamp: string
+    user_id?: string | null
+    response_status: number
+    response_time: number
+    status: 'completed' | 'failed'
+  }>
+  endpoint_breakdown: Array<{
+    endpoint: string
+    count: number
+    avg_time: number
+  }>
+  services: Array<{
+    service: string
+    status: string
+    detail: string
+  }>
+}
+
+export async function getDashboardTelemetry(): Promise<DashboardTelemetryResponse | null> {
+  try {
+    const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/telemetry`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+    })
+    if (!response.ok) {
+      return null
+    }
+    return await response.json()
+  } catch (error) {
+    console.warn('Telemetry unavailable:', error)
+    return null
+  }
+}
+
+export interface LiveFeedItem extends Partial<SankalpItem> {
+  id: string
+  title?: string
+  description?: string
+  summary?: string
+  url?: string
+  source?: string
+  category?: string
+  timestamp?: string
+  origin?: 'scraped_db' | 'output_store' | 'sankalp_export'
+}
+
+export async function getLiveIntelligenceFeed(): Promise<{
+  items: LiveFeedItem[]
+  generated_at?: string
+  sankalp_snapshot_generated_at?: string | null
+}> {
+  try {
+    const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/live-feed`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+    })
+    if (response.ok) {
+      const data = await response.json()
+      return {
+        items: Array.isArray(data.items) ? data.items : [],
+        generated_at: data.generated_at,
+        sankalp_snapshot_generated_at: data.sankalp_snapshot_generated_at ?? null,
+      }
+    }
+  } catch (error) {
+    console.warn('Live intelligence feed unavailable:', error)
+  }
+
+  return await getSankalpFeed()
+}
+
 export async function getBackendStatus(): Promise<{
   status: string
   services: { [key: string]: any }

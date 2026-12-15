@@ -167,3 +167,28 @@ def require_read_access(request: Request) -> Optional[Dict[str, Any]]:
     if is_strict_mode():
         return require_real_user(request)
     return get_optional_user(request)
+
+
+DEFAULT_GUPTACHAR_ROLES = {"admin", "superadmin", "guptachar", "strategic_intel", "analyst_cleared"}
+
+
+def get_guptachar_allowed_roles() -> set[str]:
+    raw = (os.getenv("GUPTACHAR_ALLOWED_ROLES") or "").strip()
+    if not raw:
+        return set(DEFAULT_GUPTACHAR_ROLES)
+    return {role.strip().lower() for role in raw.split(",") if role.strip()}
+
+
+def require_guptachar_clearance(request: Request) -> Dict[str, Any]:
+    """Require an authenticated real user carrying explicit Guptachar clearance roles."""
+    user = require_real_user(request)
+    user_roles = {str(role).strip().lower() for role in user.get("roles", []) if str(role).strip()}
+    if not (user_roles & get_guptachar_allowed_roles()):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Guptachar strategic clearance required",
+                "code": "clearance_required",
+            },
+        )
+    return user

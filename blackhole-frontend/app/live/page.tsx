@@ -8,19 +8,20 @@ import TTSPlayer from '../../components/TTSPlayer'
 import PipelineViewer from '../../components/PipelineViewer'
 import AIInsights from '../../components/AIInsights'
 import FeedbackPanel from '../../components/FeedbackPanel'
-import { checkBackendHealth, getDetailedPipelineStatus, getSankalpFeed, type SankalpItem } from '../../lib/api'
+import { checkBackendHealth, getDetailedPipelineStatus, getLiveIntelligenceFeed, type LiveFeedItem } from '../../lib/api'
 import { Filter, LayoutGrid } from 'lucide-react'
 import { useWebSocket } from '../../hooks/useWebSocket'
 
-function mapSankalpItem(item: SankalpItem) {
+function mapFeedItem(item: LiveFeedItem) {
   return {
     id: item.id,
     title: item.title || 'Untitled article',
     source: item.source || 'Unknown source',
     category: item.category || 'general',
+    origin: item.origin || 'sankalp_export',
     status: 'completed',
     timestamp: item.timestamp || new Date().toISOString(),
-    summary: item.summary_medium || item.summary_short || item.script || '',
+    summary: item.summary_medium || item.summary_short || item.summary || item.description || item.script || '',
     url: item.url || item.id,
     priority_score: item.priority_score,
     trend_score: item.trend_score,
@@ -38,9 +39,9 @@ export default function LiveDashboard() {
   const [categories, setCategories] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
-  // WebSocket Integration
-  const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3002'
-  const { lastMessage } = useWebSocket(wsUrl)
+  // Optional WebSocket integration (only active when NEXT_PUBLIC_WS_URL is explicitly configured)
+  const wsUrl = process.env.NEXT_PUBLIC_WS_URL || null
+  const { lastMessage, status: wsStatus } = useWebSocket(wsUrl)
 
   useEffect(() => {
     if (lastMessage) {
@@ -115,8 +116,8 @@ export default function LiveDashboard() {
   const loadNews = async () => {
     setIsLoading(true)
     try {
-      const feed = await getSankalpFeed()
-      const mappedItems = feed.items.map(mapSankalpItem)
+      const feed = await getLiveIntelligenceFeed()
+      const mappedItems = feed.items.map(mapFeedItem)
       const categoryCounts = mappedItems.reduce<Record<string, number>>((counts, item) => {
         counts[item.category] = (counts[item.category] || 0) + 1
         return counts
@@ -186,9 +187,15 @@ export default function LiveDashboard() {
               <div className="flex items-center space-x-3 mb-2">
                 <LayoutGrid className="w-10 h-10 text-purple-400" />
                 <h1 className="text-4xl font-bold text-white">Live Dashboard</h1>
-                <span className="px-3 py-1 bg-green-500/20 text-green-400 rounded-full text-sm font-semibold flex items-center">
-                  <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse mr-2"></span>
-                  Live
+                <span className={`px-3 py-1 rounded-full text-sm font-semibold flex items-center ${
+                  wsStatus === 'open'
+                    ? 'bg-green-500/20 text-green-400'
+                    : 'bg-blue-500/20 text-blue-300'
+                }`}>
+                  <span className={`w-2 h-2 rounded-full mr-2 ${
+                    wsStatus === 'open' ? 'bg-green-400 animate-pulse' : 'bg-blue-400'
+                  }`}></span>
+                  {wsStatus === 'open' ? 'Live Stream' : 'API Polling'}
                 </span>
               </div>
               <p className="text-gray-400 text-lg">
