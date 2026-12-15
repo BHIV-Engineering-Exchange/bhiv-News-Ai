@@ -13,7 +13,7 @@ class MarkdownAdapter:
             
         try:
             # Safe encoding handling
-            text = file_content.decode('utf-8', errors='replace')
+            text = file_content.decode('utf-8')
             
             return {
                 "format": "markdown",
