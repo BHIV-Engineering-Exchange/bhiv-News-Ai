@@ -31,3 +31,44 @@ The Marine success contract requires a non-empty trace and execution ID, simulat
 **P0 · Ganesh, MDU and the Quantum Bridge owner.** Supply the approved Samachar ingress, versioned problem schema and downstream result consumer. Ishan will exercise unsupported versions, invalid backend options, malformed downstream results and omitted IDs through that path, and verify fallback without losing the original request trace.
 
 **P1 · Marine Runtime owner.** Confirm supported dispatch versions and whether an unknown gate should fail during translation. Run provider verification with approved IBM credentials and capture a genuine job/backend receipt if hardware is allocated.
+
+## Addendum — 14 December 2026: Bridge and QCG contract revalidation
+
+### Samachar Bridge and Guptachar tests
+
+Focused tests were executed with Python 3.12.10 and pytest 9.0.3:
+
+| Test file | Result |
+| --- | --- |
+| `tests/test_quantum_bridge.py` | 18 passed |
+| `tests/test_guptachar_boundary.py` | 4 passed |
+| Combined | **22 passed, 0 failed** |
+
+One Starlette/AnyIO deprecation warning was reported. The run verifies the tested restrictions and fallback cases; it does not establish successful live quantum execution.
+
+### Bridge contract observations
+
+The Bridge requires valid public Samachar classification before export and rejects restricted Guptachar records. Invocation/evidence ID validation and local-simulator rejection are covered by passing tests.
+
+A remaining implementation gap was identified: a verified `QUANTUM_LIVE` response is not currently accepted and preserved as a successful quantum result. A positive live-success contract test is still required.
+
+### QCG direct HTTP revalidation
+
+The local QCG health endpoint returned HTTP 200. The reported provider inventory contained a local Aer simulator and no live hardware provider.
+
+| Probe | Observed response | Contract discrepancy |
+| --- | --- | --- |
+| Live hardware required; fallback allowed | HTTP 200, `SUCCESS`, `CLASSICAL/FALLBACK` | Hardware-only requirement was not enforced. |
+| Live hardware required; fallback forbidden | HTTP 200, `SUCCESS`, `CLASSICAL/BLOCKED` | Blocked execution was surfaced as successful. |
+| Explicit invalid backend | HTTP 200, `SUCCESS`, `CLASSICAL/FALLBACK` | Invalid backend selection silently fell back. |
+
+These are local HTTP observations. They must be fixed and retested before QCG can be considered compliant with these execution constraints.
+
+### Required closure evidence
+
+- QCG must reject or block a live-hardware-required request when no live provider is available, regardless of fallback configuration.
+- A blocked execution must surface as a failed invocation, not top-level `SUCCESS`.
+- An explicitly invalid backend must be rejected rather than silently replaced.
+- The Bridge must accept a verified live response only after validating its execution evidence and must preserve the result and trace.
+- The approved Samachar ingress, versioned problem schema and downstream result consumer must be demonstrated in one correlated end-to-end trace.
+- Physical QPU claims require a genuine hardware job/backend receipt. Local Aer simulation is not sufficient.
