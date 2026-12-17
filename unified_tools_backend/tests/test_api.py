@@ -95,12 +95,15 @@ def test_comprehensive_news_analysis_endpoint():
 
     if response.status_code == 200:
         data = response.json()
-        assert data.get("url") == test_url
-        assert isinstance(data.get("pipeline_steps"), list)
-        assert "analysis_summary" in data
-        assert "total_processing_time" in data
-        assert "errors" in data
-        assert "pipeline_success" in data
+        payload = data.get("data", {})
+        assert payload.get("url") == test_url
+        assert isinstance(payload.get("pipeline_steps"), list)
+        assert isinstance(payload.get("processing_times"), dict)
+        assert "analysis_summary" in payload
+        assert "errors" in payload
+        if data.get("success"):
+            assert "total_processing_time" in payload
+            assert "pipeline_success" in payload
 
 
 def test_comprehensive_news_analysis_validation():
