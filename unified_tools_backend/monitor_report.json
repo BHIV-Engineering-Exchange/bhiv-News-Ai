@@ -1,59 +1,59 @@
 {
   "monitor_report": {
-    "generated_at": "2026-04-04T06:59:39.622595",
+    "generated_at": "2026-12-15T08:59:39.405408",
     "health_status": "HEALTHY",
     "metrics": {
       "ingestion_health": {
-        "total_ingested": 2,
-        "successful": 2,
+        "total_ingested": 8,
+        "successful": 8,
         "failed": 0,
         "success_rate": 1.0
       },
       "schema_validation": {
-        "total_validated": 2,
-        "passed": 2,
+        "total_validated": 8,
+        "passed": 8,
         "failed": 0,
         "failure_reasons": {}
       },
       "truth_classification": {
-        "total_classified": 2,
+        "total_classified": 8,
         "level_distribution": {
-          "0": 0,
-          "1": 1,
+          "0": 5,
+          "1": 0,
           "2": 0,
-          "3": 1,
+          "3": 3,
           "4": 0
         },
         "failures": 0
       },
       "conflict_detection": {
-        "total_checked": 2,
+        "total_checked": 8,
         "conflicts_found": 0,
         "conflicts_rate": 0.0,
         "failures": 0
       },
       "geo_normalization": {
-        "total_normalized": 2,
-        "resolved": 2,
+        "total_normalized": 8,
+        "resolved": 8,
         "null_resolution": 0,
         "resolution_rate": 1.0
       },
       "event_timestamps": {
-        "first_event": "2026-04-04T06:59:39.620813",
-        "last_event": "2026-04-04T06:59:39.622579",
+        "first_event": "2026-12-15T08:59:39.361966",
+        "last_event": "2026-12-15T08:59:39.405408",
         "events_per_minute": 0.0
       }
     },
     "summary": {
-      "total_ingested": 2,
+      "total_ingested": 8,
       "success_rate": "100.00%",
       "conflict_rate": "0.00%",
       "geo_resolution_rate": "100.00%",
       "truth_level_distribution": {
-        "0": 0,
-        "1": 1,
+        "0": 5,
+        "1": 0,
         "2": 0,
-        "3": 1,
+        "3": 3,
         "4": 0
       }
     }

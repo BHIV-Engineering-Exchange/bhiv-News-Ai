@@ -1,0 +1,1 @@
+Samachar Quantum Bridge: 19 passed, 1 deprecation warning; 0 failures.
