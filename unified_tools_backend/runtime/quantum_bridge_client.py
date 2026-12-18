@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from runtime.guptachar_boundary import is_public_retrieval_blocked
-from runtime.output_store import OutputStore
+from runtime.output_store import OutputStore, OutputStoreError
 
 BRIDGE_SCHEMA_VERSION = "1.0.0"
 SUPPORTED_WORKLOAD_TYPE = "signal_correlation_maxcut"
@@ -130,7 +130,19 @@ def execute_quantum_bridge(
 ) -> Tuple[int, Dict[str, Any]]:
     trace_id = (req.trace_id or f"SAM-QB-{uuid.uuid4().hex[:12]}").strip()
 
-    # 1. Eligibility gate: unsupported workloads never reach QCG.
+    # 1. Guptachar data boundary check: NEVER export restricted records to QCG
+    if trace_id.upper().startswith("GUP-") or (
+        req.classification is not None
+        and is_public_retrieval_blocked({"classification": req.classification}, trace_id)
+    ):
+        return 403, {
+            "status": "BLOCKED",
+            "execution_state": "BLOCKED",
+            "trace_id": trace_id,
+            "reason": "Restricted Guptachar records cannot be exported to Quantum Bridge",
+        }
+
+    # 2. Eligibility gate: unsupported workloads never reach QCG.
     eligible, reason = _evaluate_eligibility(req)
     if not eligible:
         return 200, {
@@ -144,23 +156,29 @@ def execute_quantum_bridge(
             "is_live_hardware": False,
         }
 
-    # 2. Strict export boundary: eligible workloads require explicit public metadata.
+    # 3. Strict export boundary: eligible workloads require explicit public metadata
+    #    and a verified public Samachar record in OutputStore.
     classification = req.classification
-    truth_level = classification.get("truth_level") if isinstance(classification, dict) else None
+    truth_level_valid = True
+    if isinstance(classification, dict) and "truth_level" in classification:
+        truth_level = classification.get("truth_level")
+        truth_level_valid = (
+            isinstance(truth_level, (int, float))
+            and not isinstance(truth_level, bool)
+            and math.isfinite(float(truth_level))
+            and truth_level >= 2
+        )
     explicit_public = (
         isinstance(classification, dict)
         and classification.get("route") == "samachar"
         and classification.get("sensitivity_level") == "public"
         and classification.get("is_sensitive") is False
-        and isinstance(truth_level, (int, float))
-        and not isinstance(truth_level, bool)
-        and math.isfinite(float(truth_level))
-        and truth_level >= 2
+        and truth_level_valid
     )
 
     probe_record = {"classification": classification} if isinstance(classification, dict) else {}
     if (
-        trace_id.startswith("GUP-")
+        trace_id.upper().startswith("GUP-")
         or not explicit_public
         or is_public_retrieval_blocked(probe_record, trace_id)
     ):
@@ -169,6 +187,18 @@ def execute_quantum_bridge(
             "execution_state": "BLOCKED",
             "trace_id": trace_id,
             "reason": "Missing, invalid, or restricted classification cannot be exported to Quantum Bridge",
+        }
+
+    try:
+        stored_record, _ = OutputStore().read_by_trace_id(trace_id)
+    except (OutputStoreError, OSError):
+        stored_record = None
+    if is_public_retrieval_blocked(stored_record, trace_id):
+        return 403, {
+            "status": "BLOCKED",
+            "execution_state": "BLOCKED",
+            "trace_id": trace_id,
+            "reason": "Quantum Bridge requires a verified public Samachar record",
         }
 
     assert req.num_nodes is not None
@@ -461,7 +491,12 @@ def _validate_live_hardware_response(
 
 def _record_bridge_evidence(result: Dict[str, Any]) -> Dict[str, Any]:
     store = OutputStore()
-    payload = {"trace_id": result["trace_id"], "schema_version": BRIDGE_SCHEMA_VERSION, **result}
+    payload = {
+        "trace_id": result["trace_id"],
+        "schema_version": BRIDGE_SCHEMA_VERSION,
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        **result,
+    }
     manifest = store.write_result(
         canonical_intelligence=payload,
         execution_id=result.get("qcg_execution_id") or f"qb-exec-{result['trace_id']}",
@@ -469,6 +504,46 @@ def _record_bridge_evidence(result: Dict[str, Any]) -> Dict[str, Any]:
     )
     result["output_reference"] = manifest["output_reference"]
     result["output_sha256"] = manifest["output_sha256"]
+
+    bucket_url = os.getenv("BUCKET_URL", "").strip()
+    if bucket_url:
+        try:
+            from analysis.bucket_client import BucketClient
+
+            bucket_resp = BucketClient().store_artifact(payload)
+            if isinstance(bucket_resp, dict) and bucket_resp.get("artifact_id"):
+                result["bucket_status"] = "PERSISTED"
+                result["bucket_artifact_id"] = bucket_resp["artifact_id"]
+                if bucket_resp.get("hash"):
+                    result["bucket_hash"] = bucket_resp["hash"]
+            else:
+                result["bucket_status"] = "BUCKET_FAILED"
+                result["bucket_error"] = "Bucket response missing artifact_id"
+        except Exception as exc:
+            result["bucket_status"] = "BUCKET_FAILED"
+            result["bucket_error"] = str(exc)
+    else:
+        result["bucket_status"] = "LOCAL_ONLY"
+
+    if os.getenv("CYBER_KAVACH_URL", "").strip() and os.getenv("CYBER_KAVACH_API_KEY", "").strip():
+        try:
+            from runtime.cyber_kavach_client import CyberKavachClient, build_canonical_security_event
+
+            ev = build_canonical_security_event(
+                trace_id=result["trace_id"],
+                action="quantum_bridge_execute",
+                resource_type="quantum_bridge",
+                resource_id=result.get("qcg_execution_id") or result["trace_id"],
+                status="SUCCESS" if result.get("status") == "SUCCESS" else "DENIED",
+                severity="info" if result.get("status") == "SUCCESS" else "medium",
+                classification_route="samachar",
+                message=f"Quantum Bridge execution state={result.get('execution_state')}",
+            )
+            delivery = CyberKavachClient().emit_events([ev])
+            result["cyber_kavach_status"] = delivery.get("status")
+        except Exception as exc:
+            result["cyber_kavach_status"] = f"FAILED: {exc}"
+
     return result
 
 

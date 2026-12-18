@@ -1,14 +1,17 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import hashlib
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 import main
+from auth.bhiv_auth import get_jwt_secret
 from ingestion.large_file_handler import LargeFileHandler
 from runtime.output_store import OutputStore
 from runtime.svacs_contract_validator import SVACSContractValidator
@@ -68,7 +71,23 @@ def image_boundary(monkeypatch, payload):
 
 
 def post_image(client):
-    return client.post("/api/v1/intelligence/image", files={"image": ("sample.png", b"sample", "image/png")})
+    token = jwt.encode(
+        {
+            "user_id": "usr_assurance",
+            "email": "assurance@blackholeinfiverse.com",
+            "isGuest": False,
+            "allowedApps": ["samachar"],
+            "lifecycle_status": "ACTIVE",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        },
+        get_jwt_secret(),
+        algorithm="HS256",
+    )
+    return client.post(
+        "/api/v1/intelligence/image",
+        files={"image": ("sample.png", b"sample", "image/png")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
 
 
 @pytest.mark.parametrize(

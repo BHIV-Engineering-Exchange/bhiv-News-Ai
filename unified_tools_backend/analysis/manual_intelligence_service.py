@@ -35,8 +35,9 @@ class ManualIntelligenceService:
     # when they occur across chunk boundaries.
     NLP_CHUNK_OVERLAP = 500
 
-    def __init__(self):
+    def __init__(self, *, nlp_chunk_threshold: int | None = None):
         self.intelligence_service = NewsIntelligenceService()
+        self.nlp_chunk_threshold = self.NLP_CHUNK_THRESHOLD if nlp_chunk_threshold is None else nlp_chunk_threshold
 
     def _process_intelligence_text(self, content: str) -> dict:
         """
@@ -55,7 +56,7 @@ class ManualIntelligenceService:
             f"{len(content)} characters"
         )
 
-        if len(content) <= self.NLP_CHUNK_THRESHOLD:
+        if len(content) <= self.nlp_chunk_threshold:
             intelligence_input = {
                 "title": "",
                 "content": content,
@@ -355,6 +356,8 @@ class ManualIntelligenceService:
         self,
         content: str,
         source: str = "operator",
+        *,
+        access_scope: tuple[str, ...] = ("public",),
     ) -> dict:
         """
         Process manual/operator intelligence.
@@ -390,7 +393,7 @@ class ManualIntelligenceService:
         # --------------------------------------------------
 
         # Keep the content fingerprint stable while isolating submission provenance.
-        replay_scope = ("manual", clean_source)
+        replay_scope = ("manual", *access_scope, clean_source)
         replay_record = ReplayStore.get(input_fingerprint, scope=replay_scope)
 
         if replay_record is not None:

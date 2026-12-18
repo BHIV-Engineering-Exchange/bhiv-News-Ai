@@ -22,9 +22,19 @@ class DatabaseManager:
         self.client = None
         self.db = None
 
+        # Validate SQLite directory exists for file-backed DBs
         if self.use_sqlite:
-            # Initialize sqlite3 for tests
-            # Keep no persistent file handle open so tests can delete the DB file.
+            # Initialize sqlite3 for file-backed persistence or tests.
+            # Keep a shared connection only when explicitly using ":memory:".
+            self._memory_conn = None
+            if self.sqlite_path != ":memory:":
+                db_dir = os.path.dirname(os.path.abspath(self.sqlite_path))
+                if db_dir:
+                    os.makedirs(db_dir, exist_ok=True)
+            else:
+                import sqlite3
+                self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+                self._memory_conn.row_factory = sqlite3.Row
             self.sqlite_conn = None
             self._init_sqlite_tables()
             # Provide a simple DB-like attribute for compatibility
@@ -111,11 +121,18 @@ class DatabaseManager:
         return
 
     def _open_sqlite_connection(self):
-        """Open a short-lived SQLite connection for a single operation."""
+        """Open a SQLite connection (reusing the in-memory connection when db_path=':memory:')."""
+        if self._memory_conn is not None:
+            return self._memory_conn
         import sqlite3
         conn = sqlite3.connect(self.sqlite_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _close_sqlite_connection(self, conn):
+        """Close per-operation SQLite connections without closing ':memory:'."""
+        if self._memory_conn is None and conn is not None:
+            conn.close()
 
     def _init_sqlite_tables(self):
         """Create SQLite tables used by tests."""
@@ -160,7 +177,7 @@ class DatabaseManager:
             )
             conn.commit()
         finally:
-            conn.close()
+            self._close_sqlite_connection(conn)
     
     def get_scraped_news(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         """Get scraped news articles"""
@@ -185,7 +202,7 @@ class DatabaseManager:
                         })
                     return result
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             cursor = scraped_news.find({}).sort("scrapedAt", -1).skip(offset).limit(limit)
@@ -221,7 +238,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             news_item["scrapedAt"] = news_item.get("scrapedAt", datetime.now().isoformat())
@@ -248,7 +265,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             result = scraped_news.delete_one({"id": news_id})
@@ -267,7 +284,7 @@ class DatabaseManager:
                     cur.execute("SELECT COUNT(*) FROM scraped_news")
                     return cur.fetchone()[0]
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             scraped_news = self.db["scraped_news"]
             return scraped_news.count_documents({})
@@ -289,7 +306,7 @@ class DatabaseManager:
                     conn.commit()
                     return cur.rowcount > 0
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             api_usage = self.db["api_usage"]
             log_entry = {
@@ -315,30 +332,42 @@ class DatabaseManager:
                 try:
                     cur = conn.cursor()
                     cur.execute(
-                        "SELECT COUNT(*), AVG(response_time) FROM api_usage WHERE timestamp >= ?",
+                        "SELECT COUNT(*), AVG(response_time), SUM(CASE WHEN response_status < 400 THEN 1 ELSE 0 END) FROM api_usage WHERE timestamp >= ?",
                         (cutoff_date,)
                     )
                     row = cur.fetchone()
                     total_requests = row[0] or 0
-                    avg_response_time = row[1] or 0
+                    avg_response_time = round(float(row[1] or 0.0), 4)
+                    success_count = int(row[2] or 0)
+                    success_rate = round((success_count / total_requests) * 100.0, 1) if total_requests > 0 else 0.0
 
                     cur.execute(
                         "SELECT endpoint, COUNT(*), AVG(response_time) FROM api_usage WHERE timestamp >= ? GROUP BY endpoint ORDER BY COUNT(*) DESC",
                         (cutoff_date,)
                     )
                     endpoints = [
-                        {"endpoint": r[0], "count": r[1], "avg_time": r[2]} for r in cur.fetchall()
+                        {"endpoint": r[0], "count": r[1], "avg_time": round(float(r[2] or 0.0), 4)} for r in cur.fetchall()
                     ]
+
+                    cur.execute(
+                        "SELECT COUNT(DISTINCT user_id) FROM api_usage WHERE timestamp >= ? AND user_id IS NOT NULL AND user_id != ''",
+                        (cutoff_date,),
+                    )
+                    active_users = int(cur.fetchone()[0] or 0)
 
                     stats = {
                         "total_requests": total_requests,
+                        "success_count": success_count,
+                        "failure_count": max(0, total_requests - success_count),
+                        "success_rate": success_rate,
                         "avg_response_time": avg_response_time,
+                        "active_users": active_users,
                         "unique_endpoints": len(endpoints),
                         "endpoints": endpoints
                     }
                     return stats
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             api_usage = self.db["api_usage"]
             cutoff_date = (datetime.now() - timedelta(days=days)).isoformat()
@@ -351,15 +380,26 @@ class DatabaseManager:
                         "_id": None,
                         "total_requests": {"$sum": 1},
                         "avg_response_time": {"$avg": "$response_time"},
-                        "unique_endpoints": {"$addToSet": "$endpoint"}
+                        "success_count": {
+                            "$sum": {"$cond": [{"$lt": ["$response_status", 400]}, 1, 0]}
+                        },
+                        "unique_endpoints": {"$addToSet": "$endpoint"},
+                        "unique_users": {"$addToSet": "$user_id"},
                     }
                 }
             ]
             
             result = list(api_usage.aggregate(pipeline))
+            total_requests = result[0]["total_requests"] if result else 0
+            success_count = result[0]["success_count"] if result else 0
+            unique_users = [u for u in (result[0].get("unique_users", []) if result else []) if u]
             stats = {
-                "total_requests": result[0]["total_requests"] if result else 0,
-                "avg_response_time": result[0]["avg_response_time"] if result else 0,
+                "total_requests": total_requests,
+                "success_count": success_count,
+                "failure_count": max(0, total_requests - success_count),
+                "success_rate": round((success_count / total_requests) * 100.0, 1) if total_requests > 0 else 0.0,
+                "avg_response_time": round(float(result[0]["avg_response_time"] or 0.0), 4) if result else 0.0,
+                "active_users": len(unique_users),
                 "unique_endpoints": len(result[0]["unique_endpoints"]) if result else 0,
                 "endpoints": []
             }
@@ -379,14 +419,67 @@ class DatabaseManager:
             
             endpoints = list(api_usage.aggregate(endpoint_pipeline))
             stats["endpoints"] = [
-                {"endpoint": ep["_id"], "count": ep["count"], "avg_time": ep["avg_time"]}
+                {"endpoint": ep["_id"], "count": ep["count"], "avg_time": round(float(ep["avg_time"] or 0.0), 4)}
                 for ep in endpoints
             ]
             
             return stats
         except Exception as e:
             print(f"Error getting API usage stats: {e}")
-            return {"total_requests": 0, "avg_response_time": 0, "unique_endpoints": 0, "endpoints": []}
+            return {
+                "total_requests": 0,
+                "success_count": 0,
+                "failure_count": 0,
+                "success_rate": 0.0,
+                "avg_response_time": 0.0,
+                "active_users": 0,
+                "unique_endpoints": 0,
+                "endpoints": [],
+            }
+
+    def get_recent_api_usage(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """Get most recent recorded API activity rows."""
+        try:
+            if self.use_sqlite:
+                conn = self._open_sqlite_connection()
+                try:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT id, endpoint, timestamp, user_id, response_status, response_time FROM api_usage ORDER BY id DESC LIMIT ?",
+                        (limit,),
+                    )
+                    return [
+                        {
+                            "id": r[0],
+                            "endpoint": r[1],
+                            "timestamp": r[2],
+                            "user_id": r[3],
+                            "response_status": r[4],
+                            "response_time": round(float(r[5] or 0.0), 4),
+                            "status": "completed" if int(r[4] or 500) < 400 else "failed",
+                        }
+                        for r in cur.fetchall()
+                    ]
+                finally:
+                    self._close_sqlite_connection(conn)
+
+            cursor = self.db["api_usage"].find({}).sort("timestamp", -1).limit(limit)
+            rows: List[Dict[str, Any]] = []
+            for idx, doc in enumerate(cursor):
+                status_code = int(doc.get("response_status") or 500)
+                rows.append({
+                    "id": str(doc.get("_id") or idx),
+                    "endpoint": doc.get("endpoint"),
+                    "timestamp": doc.get("timestamp"),
+                    "user_id": doc.get("user_id"),
+                    "response_status": status_code,
+                    "response_time": round(float(doc.get("response_time") or 0.0), 4),
+                    "status": "completed" if status_code < 400 else "failed",
+                })
+            return rows
+        except Exception as e:
+            print(f"Error getting recent API usage: {e}")
+            return []
     
     def cleanup_old_data(self, days: int = 30) -> int:
         """Clean up old scraped news and API usage data"""
@@ -406,7 +499,7 @@ class DatabaseManager:
                     conn.commit()
                     return deleted_count
                 finally:
-                    conn.close()
+                    self._close_sqlite_connection(conn)
 
             # Delete old scraped news
             scraped_news = self.db["scraped_news"]
@@ -429,9 +522,14 @@ class DatabaseManager:
             return 0
     
     def close(self):
-        """Close MongoDB connection"""
+        """Close database connection"""
         if self.use_sqlite:
-            # SQLite uses short-lived connections per operation.
+            if getattr(self, "_memory_conn", None) is not None:
+                try:
+                    self._memory_conn.close()
+                except Exception:
+                    pass
+                self._memory_conn = None
             return
 
         if self.client:
@@ -457,11 +555,12 @@ def init_db():
     """Initialize database connection at app startup"""
     global _db_manager, _db_connection_error
     try:
-        # If no MongoDB URL is configured (common in test runs), create
-        # an in-memory SQLite manager so the app startup does not fail.
-        mongodb_url = os.getenv("MONGODB_URL")
+        # If no MongoDB URL is configured, persist locally using SQLite
+        # so records survive across requests and server restarts.
+        mongodb_url = (os.getenv("MONGODB_URL") or "").strip()
         if not mongodb_url:
-            _db_manager = DatabaseManager(db_path=":memory:")
+            sqlite_path = (os.getenv("SQLITE_DB_PATH") or "news_ai_local.db").strip() or "news_ai_local.db"
+            _db_manager = DatabaseManager(db_path=sqlite_path)
         else:
             _db_manager = DatabaseManager()
         _db_connection_error = None

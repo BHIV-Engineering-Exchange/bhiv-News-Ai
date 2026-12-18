@@ -2,6 +2,9 @@ import io
 import logging
 from typing import Dict, Any
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+from ingestion.upload_limits import BoundedText
 
 logger = logging.getLogger(__name__)
 
@@ -59,27 +62,23 @@ class DocumentPdfAdapter:
         if not file_path:
             raise ValueError("File path is required")
 
-        reader = PdfReader(file_path)
+        try:
+            with open(file_path, "rb") as stored, BoundedText() as output:
+                reader = PdfReader(stored)
+                page_count = len(reader.pages)
+                if not page_count:
+                    raise ValueError("PDF has no pages")
 
-        page_count = len(reader.pages)
-
-        text_parts = []
-
-        for page in reader.pages:
-            extracted = page.extract_text()
-
-            if extracted:
-                text_parts.append(extracted)
-
-        text = "\n".join(text_parts)
-
-        metadata = {}
-
-        if reader.metadata:
-            metadata = {
-                str(key): str(value)
-                for key, value in reader.metadata.items()
-            }
+                for page in reader.pages:
+                    extracted = page.extract_text()
+                    if extracted:
+                        if output.tell():
+                            output.write("\n")
+                        output.write(extracted)
+                text = output.getvalue()
+                metadata = {str(key): str(value) for key, value in (reader.metadata or {}).items()}
+        except PyPdfError as exc:
+            raise ValueError("Failed to parse PDF") from exc
 
         return {
             "format": "pdf",

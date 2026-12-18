@@ -32,6 +32,19 @@ def db_manager():
     if os.path.exists(TEST_DB_PATH):
         os.remove(TEST_DB_PATH)
 
+@pytest.fixture(autouse=True, scope="module")
+def _enable_demo_login_for_api_tests():
+    previous = os.environ.get("SAMACHAR_ENABLE_DEMO_LOGIN")
+    os.environ["SAMACHAR_ENABLE_DEMO_LOGIN"] = "true"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SAMACHAR_ENABLE_DEMO_LOGIN", None)
+        else:
+            os.environ["SAMACHAR_ENABLE_DEMO_LOGIN"] = previous
+
+
 client = TestClient(app)
 
 def get_auth_token():
@@ -94,14 +107,16 @@ def test_comprehensive_news_analysis_endpoint():
     assert response.status_code in [200, 400, 422]
 
     if response.status_code == 200:
-        data = response.json()
-        payload = data.get("data", {})
+        body = response.json()
+        assert "success" in body
+        assert "data" in body
+        payload = body["data"]
         assert payload.get("url") == test_url
         assert isinstance(payload.get("pipeline_steps"), list)
         assert isinstance(payload.get("processing_times"), dict)
         assert "analysis_summary" in payload
         assert "errors" in payload
-        if data.get("success"):
+        if body.get("success"):
             assert "total_processing_time" in payload
             assert "pipeline_success" in payload
 
@@ -151,7 +166,7 @@ def test_protected_endpoint_without_auth():
     """Test that protected endpoints require authentication"""
     test_content = "This is a test article."
     response = client.post("/api/summarize", json={"text": test_content})
-    assert response.status_code == 403  # Should be 403 for missing auth
+    assert response.status_code == 401  # BHIV Auth rejects unauthenticated requests with 401
 
 def test_scraped_news_endpoints(db_manager: DatabaseManager):
     """Test scraped news CRUD operations"""

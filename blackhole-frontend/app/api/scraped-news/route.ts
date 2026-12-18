@@ -1,7 +1,13 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { bhivAuthErrorResponse, verifyBhivApiRequest } from '@/lib/bhivServerAuth'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const auth = verifyBhivApiRequest(request, { requireRealUser: false })
+  if (!auth.ok) {
+    return bhivAuthErrorResponse(auth)
+  }
+
   try {
     const articles = await prisma.scrapedNews.findMany({
       orderBy: { createdAt: 'desc' },
@@ -14,7 +20,12 @@ export async function GET() {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const auth = verifyBhivApiRequest(request, { requireRealUser: true })
+  if (!auth.ok) {
+    return bhivAuthErrorResponse(auth)
+  }
+
   try {
     const body = await request.json()
     if (!body || !body.url) {
@@ -36,7 +47,9 @@ export async function POST(request: Request) {
         summary: body.summary,
         insights: body.insights,
         relatedVideos: body.relatedVideos,
-        storedAt: new Date().toISOString()
+        storedAt: new Date().toISOString(),
+        userId: auth.user?.userId ?? null,
+        tenantId: auth.user?.tenantId ?? null,
       },
       create: {
         customId: body.id,
@@ -53,7 +66,9 @@ export async function POST(request: Request) {
         summary: body.summary,
         insights: body.insights,
         relatedVideos: body.relatedVideos,
-        storedAt: new Date().toISOString()
+        storedAt: new Date().toISOString(),
+        userId: auth.user?.userId ?? null,
+        tenantId: auth.user?.tenantId ?? null,
       }
     })
 
@@ -64,11 +79,16 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
+  const auth = verifyBhivApiRequest(request, { requireRealUser: true })
+  if (!auth.ok) {
+    return bhivAuthErrorResponse(auth)
+  }
+
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
-    
+
     if (!id) {
       return NextResponse.json({ success: false, message: 'Article ID required' }, { status: 400 })
     }

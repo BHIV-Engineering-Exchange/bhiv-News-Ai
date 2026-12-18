@@ -3,7 +3,7 @@ print("BUCKET CLIENT LOADED FROM:", analysis.bucket_client.__file__, flush=True)
 import traceback
 import logging
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, Security, Request
+from fastapi import APIRouter, FastAPI, HTTPException, UploadFile, File, Form, Depends, Security, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
@@ -23,6 +23,7 @@ import requests
 from bs4 import BeautifulSoup
 import openai
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 import json
 import asyncio
@@ -37,7 +38,13 @@ import hashlib
 from analysis.bucket_client import BucketClient
 from analysis.news_intelligence_service import NewsIntelligenceService
 from analysis.vision_intelligence_service import (VisionIntelligenceService)
+from ingestion.adapters.document_docx_adapter import DocumentDocxAdapter
+from ingestion.adapters.document_pdf_adapter import DocumentPdfAdapter
+from ingestion.adapters.markdown_adapter import MarkdownAdapter
+from ingestion.adapters.structured_adapter import StructuredAdapter
+from ingestion.adapters.text_adapter import TextAdapter
 from ingestion.large_file_handler import LargeFileHandler
+from ingestion.upload_limits import BoundedUploadRoute, DocumentLimitExceeded, document_limit
 
 
 from analysis.svacs_intelligence_mapper import (SVACSIntelligenceMapper)
@@ -47,6 +54,26 @@ import uuid
 from runtime.error_response import (RuntimeErrorResponse)
 from runtime.svacs_contract_validator import (SVACSContractValidator)
 from runtime.output_store import (OutputIntegrityError,OutputNotFoundError,OutputStore,OutputStoreError,)
+from auth.bhiv_auth import (
+    decode_bhiv_token,
+    get_jwt_secret,
+    get_optional_user,
+    require_auth,
+    require_guptachar_clearance,
+    require_read_access,
+    require_real_user,
+)
+from governance import GuptacharGovernanceService, get_guptachar_storage_root
+from quantum_bridge import (
+    QCGClient,
+    QCGError,
+    QCGHardwareBlockedError,
+    QCGValidationError,
+    QuantumBridgeRequest,
+    QuantumBridgeService,
+    TranslationError,
+    is_quantum_bridge_enabled,
+)
 
 load_dotenv()
 
@@ -63,6 +90,17 @@ if hasattr(sys.stderr, "reconfigure"):
         pass
 
 app = FastAPI(title="Unified Tools API", version="2.0.0")
+
+
+@app.exception_handler(HTTPException)
+async def bhiv_http_exception_handler(request: Request, exc: HTTPException):
+    if isinstance(exc.detail, dict):
+        payload = {
+            **exc.detail,
+            "detail": exc.detail.get("error") or exc.detail.get("message") or exc.detail,
+        }
+        return JSONResponse(status_code=exc.status_code, content=payload, headers=exc.headers)
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 # Uvicorn owns the process handlers; this child logger writes to the same
 # backend terminal without installing a second logging configuration.
 logger = logging.getLogger("uvicorn.error.samachar.ingestion")
@@ -84,7 +122,8 @@ INGESTION_LOG_PATHS = {
 # Security Headers Middleware
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        request_id = request.headers.get("X-Request-ID") or f"SAM-REQ-{uuid.uuid4()}"
+        supplied_id = request.headers.get("X-Request-ID", "")
+        request_id = supplied_id if re.fullmatch(r"SAM-REQ-[0-9a-fA-F-]{36}", supplied_id) else f"SAM-REQ-{uuid.uuid4()}"
         request.state.request_id = request_id
         started_at = time.perf_counter()
         response = await call_next(request)
@@ -108,35 +147,71 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https:;"
         response.headers["X-Request-ID"] = request_id
 
+        elapsed_seconds = time.perf_counter() - started_at
         if path in INGESTION_LOG_PATHS:
             logger.info(
                 "Samachar request completed endpoint=%s request_id=%s status=%s processing_time_ms=%d",
                 path,
                 request_id,
                 response.status_code,
-                (time.perf_counter() - started_at) * 1000,
+                elapsed_seconds * 1000,
             )
+        if path.startswith("/api/") and path != "/api/v1/telemetry":
+            try:
+                from database import get_db, is_db_ready
+                if is_db_ready():
+                    actor_id = None
+                    try:
+                        actor = get_optional_user(request)
+                        actor_id = actor.get("user_id") if isinstance(actor, dict) else None
+                    except Exception:
+                        actor_id = None
+                    get_db().log_api_usage(
+                        endpoint=path,
+                        user_id=actor_id,
+                        response_status=response.status_code,
+                        response_time=round(elapsed_seconds, 4),
+                    )
+            except Exception:
+                pass
         return response
 
 # Add security headers middleware
 app.add_middleware(SecurityHeadersMiddleware)
 
-# Enhanced CORS middleware for dashboard compatibility
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+# Enhanced CORS middleware with explicit origins for credentialed BHIV Auth cookies
+def _get_allowed_origins() -> List[str]:
+    defaults = [
         "http://localhost:3000",
         "http://localhost:3001",
         "http://localhost:3002",
+        "http://localhost:5173",
         "http://127.0.0.1:3000",
         "http://127.0.0.1:3001",
         "http://127.0.0.1:3002",
-        "https://blackhole-infiverse-frontend.vercel.app",  # Vercel deployment
-        "https://news-ai-frontend.vercel.app",  # Current Vercel frontend URL
-        "https://blackholeinfiverse-project-blackhole-frontend.onrender.com",  # Render frontend (if deployed)
-        "null",  # For file:// origins
-        "*"  # Allow all origins for development
-    ],
+        "http://127.0.0.1:5173",
+        "https://samachar.blackholeinfiverse.com",
+        "https://auth.blackholeinfiverse.com",
+        "https://blackhole-infiverse-frontend.vercel.app",
+        "https://news-ai-frontend.vercel.app",
+        "https://blackholeinfiverse-project-blackhole-frontend.onrender.com",
+    ]
+    configured = os.getenv("ALLOWED_ORIGINS", "")
+    extra = [
+        origin.strip()
+        for origin in configured.split(",")
+        if origin.strip() and origin.strip() not in {"*", "null"}
+    ]
+    merged = []
+    for origin in [*extra, *defaults]:
+        if origin not in merged:
+            merged.append(origin)
+    return merged
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -168,22 +243,17 @@ async def shutdown_db():
 app.add_event_handler("startup", startup_db)
 app.add_event_handler("shutdown", shutdown_db)
 
-# JWT Security Configuration
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+# JWT Security Configuration (shared with BHIV Auth / blackhole_auth)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-# Demo credentials (for production, use proper user management)
+# Legacy local demo credentials (disabled unless SAMACHAR_ENABLE_DEMO_LOGIN=true; for local test scripts only)
 DEMO_USERS = {
     "demo": "demo123",
     "admin": "admin123"
 }
-DEMO_USER_ROLES = {
-    "demo": "public",
-    "admin": "guptachar",
-}
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
@@ -192,26 +262,19 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=15)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=ALGORITHM)
     return encoded_jwt
 
-def verify_token(credentials: HTTPAuthorizationCredentials = Security(security)):
-    try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired")
-    except Exception as e:
-        raise HTTPException(status_code=401, detail="Invalid token")
+def verify_token(request: Request):
+    return require_real_user(request)
 
-# Optional security middleware for demo purposes
-def optional_security(credentials: Optional[HTTPAuthorizationCredentials] = Security(security)):
-    if credentials:
-        try:
-            return verify_token(credentials)
-        except HTTPException:
-            return None
-    return None
+
+def _verify_guptachar_local_bearer(credentials: HTTPAuthorizationCredentials):
+    """Adapter for runtime.guptachar_boundary expecting HTTPAuthorizationCredentials."""
+    return decode_bhiv_token(credentials.credentials)
+
+def optional_security(request: Request):
+    return get_optional_user(request)
 
 # Mount Sankalp data directory for static files (audio, reports)
 try:
@@ -5897,7 +5960,7 @@ async def root():
         }
     }
 
-@app.post("/api/validate-url")
+@app.post("/api/validate-url", dependencies=[Depends(require_real_user)])
 async def validate_url_endpoint(request: Dict[str, Any]):
     """Validate URL before processing"""
     try:
@@ -5922,8 +5985,8 @@ async def validate_url_endpoint(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/scrape")
-async def scrape_endpoint(request: ScrapingRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/scrape", dependencies=[Depends(require_real_user)])
+async def scrape_endpoint(request: ScrapingRequest):
     try:
         result = await ScrapingService.scrape_website(request.url, request.max_pages)
         return UnifiedResponse(
@@ -5951,8 +6014,8 @@ async def scrape_endpoint(request: ScrapingRequest, current_user: dict = Depends
             }
         )
 
-@app.post("/api/summarize")
-async def summarize_endpoint(request: SummarizingRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/summarize", dependencies=[Depends(require_real_user)])
+async def summarize_endpoint(request: SummarizingRequest):
     try:
         result = await SummarizingService.summarize_text(
             request.text,
@@ -5989,7 +6052,7 @@ async def summarize_endpoint(request: SummarizingRequest, current_user: dict = D
             }
         )
 
-@app.post("/api/vet")
+@app.post("/api/vet", dependencies=[Depends(require_real_user)])
 async def vet_endpoint(request: VettingRequest):
     result = await VettingService.vet_content(request.data, request.criteria)
     return UnifiedResponse(
@@ -5999,7 +6062,7 @@ async def vet_endpoint(request: VettingRequest):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/pipeline")
+@app.post("/api/pipeline", dependencies=[Depends(require_real_user)])
 async def pipeline_endpoint(request: Dict[str, Any]):
     url = request.get("url")
     summarize = request.get("summarize", True)
@@ -6013,7 +6076,7 @@ async def pipeline_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/prompt")
+@app.post("/api/prompt", dependencies=[Depends(require_real_user)])
 async def prompt_endpoint(request: PromptRequest):
     result = await PromptService.generate_prompt(request)
 
@@ -6032,7 +6095,7 @@ async def prompt_endpoint(request: PromptRequest):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/video-search")
+@app.post("/api/video-search", dependencies=[Depends(require_real_user)])
 async def video_search_endpoint(request: VideoSearchRequest):
     result = await VideoSearchService.search_videos(
         request.query,
@@ -6046,8 +6109,8 @@ async def video_search_endpoint(request: VideoSearchRequest):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/news-analysis")
-async def news_analysis_endpoint(request: NewsAnalysisRequest, current_user: dict = Depends(verify_token)):
+@app.post("/api/news-analysis", dependencies=[Depends(require_real_user)])
+async def news_analysis_endpoint(request: NewsAnalysisRequest):
     try:
         result = await PipelineService.process_news_analysis(
             request.url,
@@ -6080,7 +6143,7 @@ async def news_analysis_endpoint(request: NewsAnalysisRequest, current_user: dic
             }
         )
 
-@app.post("/api/authenticity-check")
+@app.post("/api/authenticity-check", dependencies=[Depends(require_real_user)])
 async def authenticity_check_endpoint(request: Dict[str, Any]):
     content = request.get("content", "")
     title = request.get("title", "")
@@ -6095,7 +6158,7 @@ async def authenticity_check_endpoint(request: Dict[str, Any]):
     )
 
 # New Enhanced Endpoints
-@app.post("/api/comprehensive-news-analysis")
+@app.post("/api/comprehensive-news-analysis", dependencies=[Depends(require_real_user)])
 async def comprehensive_news_analysis_endpoint(request: Dict[str, Any]):
     """Complete news analysis pipeline with all features"""
     url = request.get("url")
@@ -6117,7 +6180,7 @@ async def comprehensive_news_analysis_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/news-summary-enhanced")
+@app.post("/api/news-summary-enhanced", dependencies=[Depends(require_real_user)])
 async def enhanced_news_summary_endpoint(request: Dict[str, Any]):
     """Enhanced news summarization with structured output"""
     article_data = request.get("article_data", {})
@@ -6134,7 +6197,7 @@ async def enhanced_news_summary_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/video-search-enhanced")
+@app.post("/api/video-search-enhanced", dependencies=[Depends(require_real_user)])
 async def enhanced_video_search_endpoint(request: Dict[str, Any]):
     """Enhanced video search with random playback"""
     query = request.get("query")
@@ -6155,7 +6218,7 @@ async def enhanced_video_search_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/random-video")
+@app.post("/api/random-video", dependencies=[Depends(require_real_user)])
 async def random_video_endpoint(request: Dict[str, Any]):
     """Get a random video for immediate playback"""
     query = request.get("query")
@@ -6172,7 +6235,7 @@ async def random_video_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/validate-video")
+@app.post("/api/validate-video", dependencies=[Depends(require_real_user)])
 async def validate_video_endpoint(request: Dict[str, Any]):
     """DISABLED: Always return valid to prevent validation loop"""
     return UnifiedResponse(
@@ -6187,7 +6250,7 @@ async def validate_video_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/video-generation-prompts")
+@app.post("/api/video-generation-prompts", dependencies=[Depends(require_real_user)])
 async def video_generation_prompts_endpoint(request: Dict[str, Any]):
     """Generate AI video creation prompts"""
     news_data = request.get("news_data", {})
@@ -6204,7 +6267,7 @@ async def video_generation_prompts_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/generate-video-prompts")
+@app.post("/api/generate-video-prompts", dependencies=[Depends(require_real_user)])
 async def generate_video_prompts_endpoint(request: Dict[str, Any]):
     """Generate AI-enhanced video creation prompts from scraped news content"""
     news_data = request.get("news_data", {})
@@ -6222,7 +6285,7 @@ async def generate_video_prompts_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.get("/api/video-prompt-status")
+@app.get("/api/video-prompt-status", dependencies=[Depends(require_read_access)])
 async def video_prompt_status_endpoint():
     """Check AI video prompt generation service status"""
     try:
@@ -6299,7 +6362,7 @@ async def video_prompt_status_endpoint():
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/create-video-playlist")
+@app.post("/api/create-video-playlist", dependencies=[Depends(require_real_user)])
 async def create_video_playlist_endpoint(request: Dict[str, Any]):
     """Create video playlists with different arrangements"""
     videos = request.get("videos", [])
@@ -6317,7 +6380,7 @@ async def create_video_playlist_endpoint(request: Dict[str, Any]):
         timestamp=datetime.now().isoformat()
     )
 
-@app.post("/api/unified")
+@app.post("/api/unified", dependencies=[Depends(require_real_user)])
 async def unified_endpoint(request: UnifiedRequest):
     try:
         if request.tool == "scrape":
@@ -6361,7 +6424,7 @@ async def unified_endpoint(request: UnifiedRequest):
         )
 
 # Unified 3-Tool Workflow Endpoint
-@app.post("/api/fast-news-workflow")
+@app.post("/api/fast-news-workflow", dependencies=[Depends(require_real_user)])
 async def fast_news_workflow(request: Dict[str, Any]):
     """Fast, reliable workflow that actually works"""
     try:
@@ -6379,54 +6442,67 @@ async def fast_news_workflow(request: Dict[str, Any]):
 
         start_total = time.time()
 
-        # Step 1: Fast Scraping (with timeout)
+        # Step 1: Fast Scraping (with timeout, no demo article substitution)
+        start_time = time.time()
         try:
-            start_time = time.time()
             scraped_data = await asyncio.wait_for(
                 ScrapingService.scrape_website(url, max_pages=1),
                 timeout=10.0
             )
             workflow_result["processing_time"]["scraping"] = round(time.time() - start_time, 2)
             workflow_result["workflow_steps"].append("scraping")
+            if not scraped_data or not scraped_data.get("content"):
+                return UnifiedResponse(
+                    success=False,
+                    data=workflow_result,
+                    message="Fast workflow failed at scraping step: No content extracted",
+                    timestamp=datetime.now().isoformat()
+                )
             workflow_result["scraped_data"] = scraped_data
             workflow_result["steps_completed"] += 1
-        except asyncio.TimeoutError:
-            # Fallback data
-            workflow_result["scraped_data"] = {
-                "title": "Demo News Article",
-                "content": "This is a demo article for the Blackhole Infiverse LLP system.",
-                "summary": "Demo content for testing",
-                "source": "Demo Source"
-            }
-            workflow_result["processing_time"]["scraping"] = 10.0
-            workflow_result["workflow_steps"].append("scraping")
-            workflow_result["steps_completed"] += 1
+        except Exception as scrape_err:
+            workflow_result["processing_time"]["scraping"] = round(time.time() - start_time, 2)
+            return UnifiedResponse(
+                success=False,
+                data={**workflow_result, "error": str(scrape_err)},
+                message=f"Fast workflow failed at scraping step: {str(scrape_err)}",
+                timestamp=datetime.now().isoformat()
+            )
 
-        # Step 2: Fast Vetting (simplified)
+        # Step 2: Real Vetting via VettingService
         start_time = time.time()
+        vetting_payload = {
+            "title": scraped_data.get("title", ""),
+            "content": scraped_data.get("content", ""),
+            "url": url,
+            "source": scraped_data.get("source", ""),
+        }
+        vetting_result = await VettingService.vet_content(
+            vetting_payload,
+            {"check_sources": True, "check_bias": True, "check_authenticity": True},
+        )
+        authenticity_analysis = vetting_result.get("authenticity_analysis", {})
+        authenticity_score = authenticity_analysis.get("authenticity_score", 0)
         workflow_result["vetting_results"] = {
-            "authenticity_score": 88,
-            "authenticity_analysis": {
-                "authenticity_score": 88,
-                "authenticity_level": "HIGH",
-                "recommendation": "Highly credible source",
-                "confidence": 0.9
-            }
+            "authenticity_score": authenticity_score,
+            "credibility_rating": authenticity_analysis.get("credibility_rating", "Unknown"),
+            "is_reliable": authenticity_score > 60,
+            "authenticity_analysis": authenticity_analysis,
         }
         workflow_result["processing_time"]["vetting"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("vetting")
         workflow_result["steps_completed"] += 1
 
-        # Step 3: Fast Summary (heuristic)
+        # Step 3: Fast Summary (extractive lead from scraped content)
         start_time = time.time()
         content = workflow_result["scraped_data"].get("content", "")
-        summary_text = content[:150] + "..." if len(content) > 150 else content
+        summary_text = content[:280] + "..." if len(content) > 280 else content
 
         workflow_result["summary"] = {
             "text": summary_text,
             "summary": summary_text,
-            "model": "heuristic-fast",
-            "compression_ratio": 0.5
+            "model": "extractive-lead",
+            "compression_ratio": round(len(summary_text) / len(content), 2) if content else 0.0
         }
         workflow_result["processing_time"]["summarization"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("summarization")
@@ -6445,26 +6521,19 @@ async def fast_news_workflow(request: Dict[str, Any]):
         workflow_result["workflow_steps"].append("prompt_generation")
         workflow_result["steps_completed"] += 1
 
-        # Step 5: Fast Video Search (demo data)
+        # Step 5: Real Video Search (returns empty list when external provider unavailable)
         start_time = time.time()
+        try:
+            video_search_result = await asyncio.wait_for(
+                VideoService.search_videos(title, max_results=3),
+                timeout=8.0,
+            )
+            found_videos = video_search_result.get("videos", []) if isinstance(video_search_result, dict) else []
+        except Exception:
+            found_videos = []
         workflow_result["sidebar_videos"] = {
-            "videos": [
-                {
-                    "title": "Related News Video 1",
-                    "thumbnail": "https://via.placeholder.com/320x180/1a1a1a/ffffff?text=Video+1",
-                    "duration": "3:24",
-                    "views": "1.2K",
-                    "source": "News Channel"
-                },
-                {
-                    "title": "Related News Video 2",
-                    "thumbnail": "https://via.placeholder.com/320x180/2a2a2a/ffffff?text=Video+2",
-                    "duration": "5:17",
-                    "views": "856",
-                    "source": "Breaking News"
-                }
-            ],
-            "total_found": 2
+            "videos": found_videos,
+            "total_found": len(found_videos),
         }
         workflow_result["processing_time"]["video_search"] = round(time.time() - start_time, 2)
         workflow_result["workflow_steps"].append("video_search")
@@ -6489,7 +6558,7 @@ async def fast_news_workflow(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/unified-news-workflow")
+@app.post("/api/unified-news-workflow", dependencies=[Depends(require_real_user)])
 async def unified_news_workflow(request: Dict[str, Any]):
     """
     🕳️ Blackhole Infiverse LLP - Unified 3-Tool News Analysis Workflow
@@ -6821,7 +6890,7 @@ async def unified_news_workflow(request: Dict[str, Any]):
         )
 
 # Serve Sankalp export files
-@app.get("/exports/weekly_report.json")
+@app.get("/exports/weekly_report.json", dependencies=[Depends(require_read_access)])
 async def get_weekly_report():
     """Serve the weekly_report.json from sankalp-insight-node/exports"""
     try:
@@ -6841,7 +6910,7 @@ async def get_weekly_report():
         # Return empty structure on error
         return {"items": [], "generated_at": None, "error": str(e)}
 
-@app.get("/exports/sample_integration.json")
+@app.get("/exports/sample_integration.json", dependencies=[Depends(require_read_access)])
 async def get_sample_integration():
     """Serve the sample_integration.json from sankalp-insight-node/exports"""
     try:
@@ -6887,7 +6956,7 @@ from database import get_db, DatabaseManager
 # In-memory storage for scraped news (replace with database in production)
 # scraped_news_db: List[ScrapedNewsItem] = []
 
-@app.get("/api/scraped-news")
+@app.get("/api/scraped-news", dependencies=[Depends(require_read_access)])
 async def get_scraped_news(db: DatabaseManager = Depends(get_db)):
     """Get all scraped news articles"""
     try:
@@ -6904,7 +6973,7 @@ async def get_scraped_news(db: DatabaseManager = Depends(get_db)):
             "data": []
         }
 
-@app.post("/api/scraped-news")
+@app.post("/api/scraped-news", dependencies=[Depends(require_real_user)])
 async def save_scraped_news(item: ScrapedNewsItem, db: DatabaseManager = Depends(get_db)):
     """Save a scraped news article"""
     try:
@@ -6920,7 +6989,7 @@ async def save_scraped_news(item: ScrapedNewsItem, db: DatabaseManager = Depends
             "error": str(e)
         }
 
-@app.delete("/api/scraped-news")
+@app.delete("/api/scraped-news", dependencies=[Depends(require_real_user)])
 async def delete_scraped_news(id: str, db: DatabaseManager = Depends(get_db)):
     """Delete a scraped news article by ID"""
     try:
@@ -7054,7 +7123,7 @@ def _log_ingestion_failure(
 # Samachar -> SVACS Vision Intelligence Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/image")
+@app.post("/api/v1/intelligence/image", dependencies=[Depends(require_real_user)])
 async def ingest_image_intelligence(
     request: Request,
     image: UploadFile = File(...),
@@ -7199,6 +7268,9 @@ async def ingest_image_intelligence(
             )
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             bucket_client = BucketClient()
             bucket_response = (
                 bucket_client.store_artifact(canonical_intelligence))
@@ -7334,7 +7406,7 @@ async def ingest_image_intelligence(
 # Samachar Manual Intelligence Ingestion Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/manual")
+@app.post("/api/v1/intelligence/manual", dependencies=[Depends(require_real_user)])
 async def ingest_manual_intelligence(
     request: ManualIntelligenceRequest,
     http_request: Request,
@@ -7428,7 +7500,7 @@ async def ingest_manual_intelligence(
 # Samachar Satellite Feed Ingestion Endpoint
 # ==========================================================
 
-@app.post("/api/v1/intelligence/satellite")
+@app.post("/api/v1/intelligence/satellite", dependencies=[Depends(require_real_user)])
 async def ingest_satellite_intelligence(
     request: SatelliteIntelligenceRequest,
     http_request: Request,
@@ -7531,18 +7603,30 @@ class LoginRequest(BaseModel):
 
 @app.post("/api/login")
 async def login(request: LoginRequest):
-    """Login endpoint to get JWT token"""
+    """Legacy local demo login endpoint (opt-in via SAMACHAR_ENABLE_DEMO_LOGIN=true, disabled in production)."""
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+        raise HTTPException(status_code=404, detail="Local login is disabled; use BHIV Auth SSO")
+    if os.getenv("SAMACHAR_ENABLE_DEMO_LOGIN", "").strip().lower() != "true":
+        raise HTTPException(status_code=404, detail="Demo login is disabled")
     if request.username in DEMO_USERS and DEMO_USERS[request.username] == request.password:
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        role = DEMO_USER_ROLES.get(request.username, "public")
         access_token = create_access_token(
-            data={"sub": request.username, "role": role}, expires_delta=access_token_expires
+            data={
+                "sub": request.username,
+                "user_id": f"local_{request.username}",
+                "email": f"{request.username}@local.dev",
+                "role": "public",
+                "allowedApps": ["samachar"],
+                "isGuest": False,
+                "lifecycle_status": "ACTIVE",
+            },
+            expires_delta=access_token_expires,
         )
         return {
             "access_token": access_token,
             "token_type": "bearer",
             "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-            "role": role,
+            "role": "public",
         }
     else:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -7560,7 +7644,9 @@ def health():
         }
     }
 
-@app.post("/api/ingest", response_model=IngestionResponse)
+upload_router = APIRouter(route_class=BoundedUploadRoute)
+
+@upload_router.post("/api/ingest", response_model=IngestionResponse, dependencies=[Depends(require_real_user)])
 async def ingest_file(file: UploadFile = File(...)):
     """Canonical multimodal ingestion endpoint."""
 
@@ -7581,16 +7667,17 @@ async def ingest_file(file: UploadFile = File(...)):
             stored_upload = await LargeFileHandler.store_upload(
                 upload=file,
                 filename=filename,
+                max_size=document_limit(),
             )
-        except ValueError as e:
+        except DocumentLimitExceeded as e:
             raise HTTPException(
                 status_code=413,
                 detail=str(e),
             )
-        except Exception as e:
+        except OSError:
             raise HTTPException(
                 status_code=500,
-                detail=f"Failed to store uploaded file: {str(e)}",
+                detail="Failed to store uploaded file",
             )
 
         file_path = stored_upload.file_path
@@ -7660,220 +7747,38 @@ async def ingest_file(file: UploadFile = File(...)):
         # LargeFileHandler already consumed the UploadFile stream
         # and persisted it to file_path.
         # ---------------------------------------------------------
-        extracted_content = None
-        processing_status = "failed"
+        formats = {
+            "pdf": (DocumentPdfAdapter.extract_from_path, "INVALID_PDF"),
+            "docx": (DocumentDocxAdapter.extract_from_path, "INVALID_DOCX"),
+            "txt": (TextAdapter.extract, "INVALID_TXT"),
+            "markdown": (MarkdownAdapter.extract, "INVALID_MARKDOWN"),
+            "json": (StructuredAdapter.extract_json, "INVALID_JSON"),
+            "csv": (StructuredAdapter.extract_csv, "INVALID_CSV"),
+        }
+        extract, error_code = formats[detected_format]
 
-        if selected_route == "document_pdf_adapter":
-
-            from ingestion.adapters.document_pdf_adapter import (
-                DocumentPdfAdapter,
+        try:
+            if detected_format in {"pdf", "docx"}:
+                adapter_result = extract(file_path, filename)
+            else:
+                with open(file_path, "rb") as stored_file:
+                    adapter_result = extract(stored_file.read(size_bytes), filename)
+            extracted_content = adapter_result["content"]
+            processing_status = "success"
+        except DocumentLimitExceeded as exc:
+            raise HTTPException(status_code=413, detail=str(exc)) from exc
+        except (ValueError, OSError, RecursionError):
+            return JSONResponse(
+                status_code=400,
+                content=RuntimeErrorResponse.build(
+                    trace_id=trace_id,
+                    error_code=error_code,
+                    message=f"Failed to parse {detected_format.upper()}",
+                    stage="ingestion",
+                    failed_step=selected_route,
+                    source_type=detected_format,
+                ),
             )
-
-            try:
-                adapter_result = DocumentPdfAdapter.extract_from_path(
-                    file_path,
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_PDF",
-                        message=f"Failed to parse PDF: {str(e)}",
-                        stage="ingestion",
-                        failed_step="document_pdf_adapter",
-                        source_type="pdf",
-                    ),
-                )
-
-        elif selected_route == "document_docx_adapter":
-
-            from ingestion.adapters.document_docx_adapter import (
-                DocumentDocxAdapter,
-            )
-
-            try:
-                # Prefer path-based extraction when available.
-                if hasattr(DocumentDocxAdapter, "extract_from_path"):
-                    adapter_result = DocumentDocxAdapter.extract_from_path(
-                        file_path,
-                        filename,
-                    )
-                else:
-                    # Compatibility fallback for the current adapter.
-                    #
-                    # This reads the stored file in bounded chunks rather
-                    # than consuming the original UploadFile stream.
-                    content = bytearray()
-
-                    with open(file_path, "rb") as stored_file:
-                        while True:
-                            chunk = stored_file.read(
-                                LargeFileHandler.DEFAULT_CHUNK_SIZE
-                            )
-
-                            if not chunk:
-                                break
-
-                            content.extend(chunk)
-
-                    adapter_result = DocumentDocxAdapter.extract(
-                        bytes(content),
-                        filename,
-                    )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_DOCX",
-                        message=f"Failed to parse DOCX: {str(e)}",
-                        stage="ingestion",
-                        failed_step="document_docx_adapter",
-                        source_type="docx",
-                    ),
-                )
-
-        elif selected_route == "text_adapter":
-
-            from ingestion.adapters.text_adapter import TextAdapter
-
-            try:
-                # Read from the stored file, not UploadFile.
-                #
-                # The adapter currently accepts bytes, so this is a
-                # compatibility path. For true GB-scale TXT support,
-                # TextAdapter should eventually expose extract_from_path().
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = TextAdapter.extract(
-                    bytes(content),
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_TXT",
-                        message=f"Failed to parse TXT: {str(e)}",
-                        stage="ingestion",
-                        failed_step="text_adapter",
-                        source_type="txt",
-                    ),
-                )
-
-        elif selected_route == "markdown_adapter":
-
-            from ingestion.adapters.markdown_adapter import MarkdownAdapter
-
-            try:
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = MarkdownAdapter.extract(
-                    bytes(content),
-                    filename,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code="INVALID_MARKDOWN",
-                        message=f"Failed to parse Markdown: {str(e)}",
-                        stage="ingestion",
-                        failed_step="markdown_adapter",
-                        source_type="markdown",
-                    ),
-                )
-
-        elif selected_route == "structured_adapter":
-
-            from ingestion.adapters.structured_adapter import StructuredAdapter
-
-            try:
-                content = bytearray()
-
-                with open(file_path, "rb") as stored_file:
-                    while True:
-                        chunk = stored_file.read(
-                            LargeFileHandler.DEFAULT_CHUNK_SIZE
-                        )
-
-                        if not chunk:
-                            break
-
-                        content.extend(chunk)
-
-                adapter_result = StructuredAdapter.extract(
-                    bytes(content),
-                    filename,
-                    format_type=detected_format,
-                )
-
-                extracted_content = adapter_result.get("content")
-                processing_status = "success"
-
-            except Exception as e:
-                error_code = (
-                    "INVALID_JSON"
-                    if detected_format == "json"
-                    else "INVALID_CSV"
-                )
-
-                return JSONResponse(
-                    status_code=400,
-                    content=RuntimeErrorResponse.build(
-                        trace_id=trace_id,
-                        error_code=error_code,
-                        message=(
-                            f"Failed to parse "
-                            f"{detected_format.upper()}: {str(e)}"
-                        ),
-                        stage="ingestion",
-                        failed_step="structured_adapter",
-                        source_type=detected_format,
-                    ),
-                )
 
         # ---------------------------------------------------------
         # 6. Intelligence integration
@@ -7885,7 +7790,9 @@ async def ingest_file(file: UploadFile = File(...)):
         )
 
         try:
-            canonical_intelligence = ManualIntelligenceService().process(
+            canonical_intelligence = ManualIntelligenceService(
+                nlp_chunk_threshold=ManualIntelligenceService.NLP_CHUNK_SIZE,
+            ).process(
                 content=text_for_intel,
                 source=selected_route,
             )
@@ -7942,6 +7849,9 @@ async def ingest_file(file: UploadFile = File(...)):
         output_manifest = None
 
         try:
+            canonical_intelligence.setdefault("classification", {
+                "route": "samachar", "sensitivity_level": "public", "is_sensitive": False,
+            })
             output_manifest = OutputStore().write_result(
                 canonical_intelligence=canonical_intelligence,
                 execution_id=execution_id,
@@ -7973,13 +7883,6 @@ async def ingest_file(file: UploadFile = File(...)):
         }
 
         try:
-            import inspect
-            print(
-                "🔥 BucketClient file:",
-                inspect.getfile(BucketClient),
-                flush=True
-            )
-
             bucket_artifact = BucketClient().store_artifact(
                 bucket_metadata
             )
@@ -8044,8 +7947,11 @@ async def ingest_file(file: UploadFile = File(...)):
                 )
 
 
-@app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse)
-async def get_intelligence_by_trace_id(trace_id: str):
+app.include_router(upload_router)
+
+
+@app.get("/api/intelligence/{trace_id}", response_model=IntelligenceRetrievalResponse, dependencies=[Depends(require_read_access)])
+async def get_intelligence_by_trace_id(trace_id: str, request: Request = None):
     """
     Retrieve canonical intelligence and artifact lineage by trace_id.
     """
@@ -8062,6 +7968,34 @@ async def get_intelligence_by_trace_id(trace_id: str):
 
     clean_trace_id = trace_id.strip()
 
+    def deny_public_read():
+        append_guptachar_audit_event(
+            actor="public_api",
+            role="public",
+            action="public_retrieve_blocked",
+            outcome="DENIED_403",
+            trace_id=clean_trace_id,
+            request_id=request.state.request_id if request is not None else "",
+        )
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=403,
+            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+            message="Record is unavailable through public Samachar retrieval.",
+            stage="retrieval",
+            failed_step="guptachar_boundary_check",
+            source_type="intelligence",
+        )
+
+    if not OutputStore.TRACE_ID_PATTERN.fullmatch(clean_trace_id):
+        return _governed_error_response(
+            trace_id="UNKNOWN", status_code=400, error_code="INVALID_TRACE_ID",
+            message="Invalid trace ID.", stage="retrieval",
+            failed_step="trace_id_validation", source_type="intelligence",
+        )
+    if clean_trace_id.upper().startswith("GUP-"):
+        return deny_public_read()
+
     try:
         bucket_client = BucketClient()
         artifact_data = bucket_client.get_artifact(clean_trace_id)
@@ -8076,7 +8010,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
             trace_id=clean_trace_id,
             status_code=500,
             error_code="RETRIEVAL_ERROR",
-            message=f"Failed to retrieve intelligence: {str(e)}",
+            message="Unable to retrieve intelligence from storage.",
             stage="retrieval",
             failed_step="bucket_client_get_artifact",
             source_type="intelligence",
@@ -8138,7 +8072,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=503,
                     error_code="STORAGE_INCOMPLETE",
-                    message=str(e),
+                    message="Intelligence output is not available in storage.",
                     stage="retrieval",
                     failed_step="output_store_read_by_trace_id",
                     source_type="intelligence",
@@ -8148,7 +8082,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
                     trace_id=clean_trace_id,
                     status_code=500,
                     error_code="INTELLIGENCE_INTEGRITY_ERROR",
-                    message=str(e),
+                    message="Intelligence output failed storage verification.",
                     stage="retrieval",
                     failed_step="output_store_integrity_verification",
                     source_type="intelligence",
@@ -8197,23 +8131,7 @@ async def get_intelligence_by_trace_id(trace_id: str):
             )
 
     if is_public_retrieval_blocked(canonical_intelligence, clean_trace_id):
-        append_guptachar_audit_event(
-            actor="public_api",
-            role="public",
-            action="public_retrieve_blocked",
-            outcome="DENIED_403",
-            trace_id=clean_trace_id,
-            detail="restricted_guptachar_record",
-        )
-        return _governed_error_response(
-            trace_id=clean_trace_id,
-            status_code=403,
-            error_code="RESTRICTED_RECORD_ACCESS_DENIED",
-            message="Restricted Guptachar record cannot be accessed via public Samachar retrieval.",
-            stage="retrieval",
-            failed_step="guptachar_boundary_check",
-            source_type="intelligence",
-        )
+        return deny_public_read()
 
     execution_id = (
         provenance.get("execution_id")
@@ -8238,6 +8156,480 @@ async def get_intelligence_by_trace_id(trace_id: str):
     )
 
 
+# ==========================================================
+# Samachar Optional Quantum Bridge v1 (BHIV QCG Gateway)
+# ==========================================================
+
+@app.get("/api/v1/quantum/backends", dependencies=[Depends(require_read_access)])
+async def get_quantum_backends():
+    """
+    Discover available BHIV QCG backends honestly.
+    Never blocks or breaks classical Samachar pipelines when QCG is disabled/unreachable.
+    """
+    if not is_quantum_bridge_enabled():
+        return {
+            "enabled": False,
+            "qcg_reachable": False,
+            "classical_first_preserved": True,
+            "backends": None,
+            "message": "Quantum Bridge is disabled by QCG_ENABLE_QUANTUM_BRIDGE",
+        }
+
+    try:
+        client = QCGClient()
+        backends = client.get_backends()
+        return {
+            "enabled": True,
+            "qcg_reachable": True,
+            "classical_first_preserved": True,
+            "qcg_base_url": client.base_url,
+            "backends": backends,
+        }
+    except QCGError as exc:
+        return {
+            "enabled": True,
+            "qcg_reachable": False,
+            "classical_first_preserved": True,
+            "error": str(exc),
+            "backends": None,
+        }
+
+
+@app.post("/api/v1/quantum/bridge", dependencies=[Depends(require_real_user)])
+async def run_quantum_bridge(
+    request: QuantumBridgeRequest,
+    http_request: Request,
+):
+    """
+    Execute an explicitly eligible Samachar signal/QASM workload via BHIV QCG
+    with deterministic OpenQASM 3.0 translation, certificate capture, OutputStore
+    persistence, and classical fallback.
+    """
+    request_trace_id = f"SAM-QBG-{uuid.uuid4().hex[:12]}"
+    try:
+        service = QuantumBridgeService()
+        return service.execute(request)
+    except TranslationError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=422,
+            error_code="QUANTUM_BRIDGE_TRANSLATION_ERROR",
+            message=str(exc),
+            stage="quantum_translation",
+            failed_step="Workload Translation",
+            source_type="quantum_bridge",
+        )
+    except QCGValidationError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=422,
+            error_code="QCG_VALIDATION_FAILED",
+            message=str(exc),
+            stage="quantum_validation",
+            failed_step="QCG OpenQASM Validation",
+            source_type="quantum_bridge",
+        )
+    except QCGHardwareBlockedError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=503,
+            error_code="QUANTUM_HARDWARE_BLOCKED",
+            message=str(exc),
+            stage="quantum_execution",
+            failed_step="QCG Hardware Availability Gate",
+            source_type="quantum_bridge",
+        )
+    except Exception as exc:
+        logger.error(
+            "Quantum Bridge failed request_id=%s trace_id=%s",
+            http_request.state.request_id,
+            request_trace_id,
+            exc_info=True,
+        )
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=500,
+            error_code="QUANTUM_BRIDGE_FAILED",
+            message=f"Quantum Bridge execution failed: {type(exc).__name__}",
+            stage="quantum_bridge",
+            failed_step="Quantum Bridge Orchestration",
+            source_type="quantum_bridge",
+        )
+
+
+@app.get("/api/v1/quantum/bridge/{trace_id}", dependencies=[Depends(require_read_access)])
+async def get_quantum_bridge_result(trace_id: str):
+    """
+    Retrieve persisted Quantum Bridge result and QCG certificate by trace_id from OutputStore.
+    """
+    clean_trace_id = (trace_id or "").strip()
+    try:
+        result, manifest = OutputStore().read_by_trace_id(clean_trace_id)
+        return {
+            "status": "success",
+            "trace_id": clean_trace_id,
+            "manifest": manifest,
+            "result": result,
+        }
+    except OutputNotFoundError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=404,
+            error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Lookup",
+            source_type="quantum_bridge",
+        )
+    except (OutputIntegrityError, OutputStoreError) as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=500,
+            error_code="QUANTUM_BRIDGE_INTEGRITY_ERROR",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Integrity Verification",
+            source_type="quantum_bridge",
+        )
+
+
+# ==========================================================
+# Samachar Live Telemetry & Feed Endpoints (Real Runtime Data)
+# ==========================================================
+
+def _load_public_output_store_items(limit: int = 25) -> List[Dict[str, Any]]:
+    store = OutputStore()
+    intel_dir = store.intelligence_root
+    if not intel_dir.is_dir():
+        return []
+    entries: List[Dict[str, Any]] = []
+    for trace_dir in sorted(intel_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not trace_dir.is_dir():
+            continue
+        result_file = trace_dir / "result.json"
+        if not result_file.is_file():
+            continue
+        try:
+            record = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        # Never expose sensitive/Guptachar items via Samachar public live feed.
+        if record.get("boundary") == "guptachar" or record.get("route") == "guptachar":
+            continue
+        entries.append(record)
+        if len(entries) >= limit:
+            break
+    return entries
+
+
+@app.get("/api/v1/telemetry", dependencies=[Depends(require_read_access)])
+async def get_system_telemetry():
+    """Real backend telemetry aggregated from DatabaseManager, OutputStore, and ReplayStore."""
+    from database import get_db, is_db_ready
+    from runtime.replay_store import ReplayStore
+
+    db_stats = {
+        "total_requests": 0,
+        "success_count": 0,
+        "failure_count": 0,
+        "success_rate": 0.0,
+        "avg_response_time": 0.0,
+        "active_users": 0,
+        "unique_endpoints": 0,
+        "endpoints": [],
+    }
+    recent_activity: List[Dict[str, Any]] = []
+    scraped_news_count = 0
+    db_connected = is_db_ready()
+    db_type = "sqlite" if not (os.getenv("MONGODB_URL") or "").strip() else "mongodb"
+
+    if db_connected:
+        try:
+            db = get_db()
+            db_stats = db.get_api_usage_stats(days=7)
+            recent_activity = db.get_recent_api_usage(limit=10)
+            scraped_news_count = db.get_scraped_news_count()
+        except Exception:
+            db_connected = False
+
+    output_root = OutputStore().intelligence_root
+    stored_traces_count = (
+        sum(1 for entry in output_root.iterdir() if entry.is_dir() and (entry / "result.json").is_file())
+        if output_root.is_dir()
+        else 0
+    )
+
+    bucket_configured = bool((os.getenv("BUCKET_URL") or "").strip())
+    vision_configured = bool((os.getenv("VISION_RUNTIME_URL") or "").strip())
+
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "metrics": {
+            "total_analyses": db_stats["total_requests"],
+            "success_rate": db_stats["success_rate"],
+            "avg_processing_time_s": db_stats["avg_response_time"],
+            "active_users": db_stats["active_users"],
+            "scraped_news_count": scraped_news_count,
+            "stored_intelligence_traces": stored_traces_count,
+            "replay_store_entries": ReplayStore.count(),
+        },
+        "recent_activity": recent_activity,
+        "endpoint_breakdown": db_stats["endpoints"],
+        "services": [
+            {
+                "service": f"Persistence ({db_type.upper()})",
+                "status": "online" if db_connected else "offline",
+                "detail": f"{scraped_news_count} scraped items",
+            },
+            {
+                "service": "OutputStore & ReplayStore",
+                "status": "online",
+                "detail": f"{stored_traces_count} traces / {ReplayStore.count()} replays",
+            },
+            {
+                "service": "Quantum Bridge (QCG)",
+                "status": "enabled" if is_quantum_bridge_enabled() else "disabled",
+                "detail": (os.getenv("QCG_BASE_URL") or "https://qsutra.blackholeinfiverse.com").strip(),
+            },
+            {
+                "service": "Bucket Storage",
+                "status": "configured" if bucket_configured else "unconfigured",
+                "detail": "BUCKET_URL set" if bucket_configured else "Local OutputStore fallback",
+            },
+            {
+                "service": "Vision Runtime",
+                "status": "configured" if vision_configured else "unconfigured",
+                "detail": "VISION_RUNTIME_URL set" if vision_configured else "Offline / not configured",
+            },
+        ],
+    }
+
+
+@app.get("/api/v1/live-feed", dependencies=[Depends(require_read_access)])
+async def get_live_intelligence_feed():
+    """
+    Real Samachar public feed combining persisted scraped news, public OutputStore
+    intelligence traces, and Sankalp exports (clearly tagged by origin).
+    """
+    from database import get_db, is_db_ready
+
+    items: List[Dict[str, Any]] = []
+
+    if is_db_ready():
+        try:
+            for row in get_db().get_scraped_news(limit=30):
+                content_val = row.get("content")
+                parsed = {}
+                if isinstance(content_val, str) and content_val.strip().startswith("{"):
+                    try:
+                        parsed = json.loads(content_val)
+                    except json.JSONDecodeError:
+                        parsed = {}
+                elif isinstance(content_val, dict):
+                    parsed = content_val
+                title = parsed.get("title") or row.get("url") or f"Scraped Item {row.get('id')}"
+                description = parsed.get("description") or parsed.get("summary") or (
+                    content_val if isinstance(content_val, str) and not parsed else ""
+                )
+                items.append({
+                    "id": str(row.get("id") or ""),
+                    "title": str(title),
+                    "description": str(description),
+                    "summary": str(parsed.get("summary") or description or ""),
+                    "url": str(row.get("url") or ""),
+                    "source": str(parsed.get("source") or "Samachar DB"),
+                    "category": str(row.get("category") or "general"),
+                    "timestamp": str(row.get("scrapedAt") or ""),
+                    "origin": "scraped_db",
+                })
+        except Exception:
+            pass
+
+    for trace in _load_public_output_store_items(limit=20):
+        trace_id = str(trace.get("trace_id") or "")
+        source_obj = trace.get("source") if isinstance(trace.get("source"), dict) else {}
+        intel_obj = trace.get("intelligence") if isinstance(trace.get("intelligence"), dict) else {}
+        summary_text = (
+            intel_obj.get("summary")
+            or trace.get("summary")
+            or f"Processed {trace.get('workload_type') or source_obj.get('input_type') or 'intelligence'} trace"
+        )
+        items.append({
+            "id": trace_id,
+            "title": str(trace.get("workload_id") or source_obj.get("filename") or trace_id),
+            "description": str(summary_text),
+            "summary": str(summary_text),
+            "url": "",
+            "source": str(source_obj.get("submitted_by") or trace.get("bridge_status") or "OutputStore"),
+            "category": str(source_obj.get("input_type") or "intelligence"),
+            "timestamp": str(trace.get("created_at") or ""),
+            "origin": "output_store",
+        })
+
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    weekly_path = os.path.join(project_root, "sankalp-insight-node", "exports", "weekly_report.json")
+    sankalp_generated_at = None
+    if os.path.isfile(weekly_path):
+        try:
+            weekly = json.loads(Path(weekly_path).read_text(encoding="utf-8"))
+            sankalp_generated_at = weekly.get("generated_at")
+            for s_item in weekly.get("items", []):
+                if not isinstance(s_item, dict):
+                    continue
+                items.append({
+                    **s_item,
+                    "origin": "sankalp_export",
+                })
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    return {
+        "success": True,
+        "count": len(items),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "sankalp_snapshot_generated_at": sankalp_generated_at,
+        "items": items,
+    }
+
+
+# ==========================================================
+# Samachar (Public) vs. Guptachar (Sensitive) Boundary Routes
+# ==========================================================
+
+class SamacharQueryRequest(BaseModel):
+    geo: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    min_truth_level: Optional[int] = None
+    signal_type: Optional[str] = None
+    conflict_flag: Optional[bool] = None
+    registry: str = "demo"
+
+
+class GuptacharIngestRequest(BaseModel):
+    summary: str
+    geo: str
+    signal_type: str = "high"
+    timestamp: Optional[str] = None
+    sources: List[Dict[str, Any]] = []
+    truth_level: Optional[int] = None
+    conflict_flag: bool = False
+    is_sensitive: bool = True
+    event_id: Optional[str] = None
+
+
+@app.post("/api/v1/samachar/query", dependencies=[Depends(require_read_access)])
+async def query_samachar_public(request: SamacharQueryRequest):
+    """
+    Public/open Samachar intelligence query endpoint.
+    Server enforces public_only=True so sensitive/Guptachar records are never exposed.
+    """
+    service = GuptacharGovernanceService()
+    query_dict = request.model_dump(exclude={"registry"}, exclude_none=True)
+    result = service.query(
+        query_dict,
+        public_only=True,
+        registry=request.registry,
+    )
+    result["boundary"] = "samachar"
+    result["public_only"] = True
+    return result
+
+
+@app.post("/api/v1/guptachar/truth-ingest")
+async def ingest_guptachar_sensitive(
+    request: GuptacharIngestRequest,
+    user: Dict[str, Any] = Depends(require_guptachar_clearance),
+):
+    """
+    Sensitive/strategic TruthIntelligence-enriched Guptachar ingestion endpoint.
+    Requires BHIV Auth clearance role and persists into isolated Guptachar storage.
+    """
+    service = GuptacharGovernanceService()
+    try:
+        return service.ingest_sensitive(
+            summary=request.summary,
+            geo=request.geo,
+            signal_type=request.signal_type,
+            timestamp=request.timestamp,
+            sources=request.sources,
+            truth_level=request.truth_level,
+            conflict_flag=request.conflict_flag,
+            is_sensitive=request.is_sensitive,
+            event_id=request.event_id,
+            actor_user=user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/guptachar/truth-query", dependencies=[Depends(require_guptachar_clearance)])
+async def query_guptachar_sensitive(request: SamacharQueryRequest):
+    """
+    Sensitive/strategic Guptachar query endpoint (cleared roles only).
+    Reads isolated Guptachar store plus unredacted intelligence_query registry.
+    """
+    service = GuptacharGovernanceService()
+    query_dict = request.model_dump(exclude={"registry"}, exclude_none=True)
+    result = service.query(
+        query_dict,
+        public_only=False,
+        registry=request.registry,
+    )
+    result["boundary"] = "guptachar"
+    result["public_only"] = False
+    return result
+
+
+@app.get("/api/v1/guptachar/records/{trace_id}", dependencies=[Depends(require_guptachar_clearance)])
+async def get_guptachar_record(trace_id: str):
+    """Retrieve an isolated Guptachar intelligence record by trace_id (cleared roles only)."""
+    clean_trace_id = (trace_id or "").strip()
+    service = GuptacharGovernanceService()
+    try:
+        result, manifest = service.get_record(clean_trace_id)
+        return {
+            "status": "success",
+            "boundary": "guptachar",
+            "trace_id": clean_trace_id,
+            "manifest": manifest,
+            "result": result,
+        }
+    except OutputNotFoundError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=404,
+            error_code="GUPTACHAR_RECORD_NOT_FOUND",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="Isolated OutputStore Lookup",
+            source_type="guptachar",
+        )
+    except PermissionError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=403,
+            error_code="BOUNDARY_VIOLATION",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="Boundary Verification",
+            source_type="guptachar",
+        )
+    except (OutputIntegrityError, OutputStoreError) as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=500,
+            error_code="GUPTACHAR_INTEGRITY_ERROR",
+            message=str(exc),
+            stage="guptachar_retrieval",
+            failed_step="OutputStore Integrity Verification",
+            source_type="guptachar",
+        )
+
+
 from runtime.guptachar_boundary import (
     append_guptachar_audit_event,
     create_guptachar_router,
@@ -8245,7 +8637,7 @@ from runtime.guptachar_boundary import (
 )
 from runtime.quantum_bridge_client import create_quantum_bridge_router
 
-app.include_router(create_guptachar_router(verify_token, ManualIntelligenceService))
+app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
 app.include_router(create_quantum_bridge_router())
 
 

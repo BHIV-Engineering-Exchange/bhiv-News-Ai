@@ -1,7 +1,9 @@
 import io
 import logging
 from typing import Dict, Any
-import docx
+from zipfile import ZipFile
+
+from ingestion.upload_limits import BoundedText, DocumentLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -12,24 +14,37 @@ class DocumentDocxAdapter:
     def extract(file_content: bytes, filename: str) -> Dict[str, Any]:
         if not file_content:
             raise ValueError("Empty DOCX file")
-            
+        return DocumentDocxAdapter._extract(io.BytesIO(file_content), filename)
+
+    @staticmethod
+    def extract_from_path(file_path: str, filename: str) -> Dict[str, Any]:
+        with open(file_path, "rb") as stored:
+            return DocumentDocxAdapter._extract(stored, filename)
+
+    @staticmethod
+    def _extract(stored, filename: str) -> Dict[str, Any]:
+        import docx
+
         try:
-            doc = docx.Document(io.BytesIO(file_content))
-            
-            # Extract paragraphs
-            text_chunks = []
-            for para in doc.paragraphs:
-                if para.text.strip():
-                    text_chunks.append(para.text.strip())
-            
-            # Extract tables
-            for table in doc.tables:
-                for row in table.rows:
-                    row_data = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-                    if row_data:
-                        text_chunks.append(" | ".join(row_data))
-                        
-            text = "\n".join(text_chunks)
+            with ZipFile(stored) as archive:
+                if sum(member.file_size for member in archive.infolist()) > 8 * 1024 * 1024:
+                    raise DocumentLimitExceeded("Expanded DOCX exceeds 8 MiB")
+            stored.seek(0)
+            doc = docx.Document(stored)
+
+            with BoundedText() as extracted:
+                for paragraph in doc.paragraphs:
+                    text = paragraph.text.strip()
+                    if text:
+                        extracted.write(text)
+                        extracted.write("\n")
+                for table in doc.tables:
+                    for row in table.rows:
+                        row_data = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                        if row_data:
+                            extracted.write(" | ".join(row_data))
+                            extracted.write("\n")
+                text = extracted.getvalue().strip()
             
             # Extract basic metadata
             metadata = {}

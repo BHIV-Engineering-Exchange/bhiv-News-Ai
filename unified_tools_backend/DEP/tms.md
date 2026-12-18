@@ -1,39 +1,28 @@
-# Task Management Summary
+# TMS Alignment - Strategy, Architecture & Placement
 
-## Assigned Tasks
+## Architecture Convergence Summary
 
-### Task 1
+Samachar + Guptachar preserves the deterministic classical-computing core as default and adds two strictly gated extensions:
 
-Production Vision Runtime convergence.
+1. **Public/Sensitive Split (`Samachar` vs. `Guptachar`):**
+   - **Samachar (Open/Public):** `/api/v1/samachar/query`, `/api/v1/live-feed`, `/api/v1/telemetry`, `/api/scraped-news`, `/api/v1/intelligence/*`, `/api/v1/quantum/bridge`. Enforces `public_only=True` server-side and filters out sensitive/Guptachar records.
+   - **Guptachar (Sensitive/Strategic):** `/api/v1/guptachar/ingest`, `/api/v1/guptachar/query`, `/api/v1/guptachar/records/{trace_id}`. Enforces `require_guptachar_clearance` (`roles` allowlist) and stores records inside an isolated root (`GUPTACHAR_STORAGE_ROOT`, separate from public `OUTPUT_STORAGE_ROOT`).
 
-### Task 2
-
-Production execution lifecycle and observability.
-
-### Task 3
-
-Production ecosystem validation.
+2. **Optional Quantum Bridge v1 (`Samachar -> BHIV QCG`):**
+   - Server-to-server integration from `unified_tools_backend/quantum_bridge/` to `QCG_BASE_URL` (`https://qsutra.blackholeinfiverse.com`), rather than duplicating a quantum circuit simulator or Merkle ledger inside Samachar.
+   - **Classical-first invariant:** If `QCG_ENABLE_QUANTUM_BRIDGE=false`, the workload is unsupported/oversized (`> 4` qubits), or QCG times out / is unreachable, Samachar stays on or falls back cleanly to deterministic classical execution without failing ordinary news/intelligence pipelines.
 
 ---
 
-## Completed Work
+## Interface Placement Classification (Observed 2026-12-10)
 
-- Integrated Samachar with the live Vision Runtime.
-- Validated production request and response contracts.
-- Improved OCR normalization before intelligence processing.
-- Preserved Vision Runtime replay identifiers.
-- Introduced pipeline-wide execution IDs.
-- Preserved canonical trace IDs.
-- Propagated execution context across the intelligence pipeline.
-- Added deterministic replay using ReplayStore.
-- Recorded pipeline processing metrics.
-- Generated execution traces for each request.
-- Preserved canonical intelligence contracts.
-- Verified replay HIT and MISS behaviour.
-- Validated SVACS compatibility.
-
----
-
-## Current Status
-
-All assigned implementation tasks completed.
+| Component / External Link | Classification | Evidence / Notes |
+| --- | --- | --- |
+| Classical SQLite / `ReplayStore` / `OutputStore` | **VERIFIED LIVE** | Local restart persistence tested (`74/74` backend tests pass) |
+| Samachar vs. Guptachar Isolation | **VERIFIED LOCAL** | `test_samachar_guptachar_boundary_isolation` + `intelligence_query/test_query_contract.py` (`3/3` pass) |
+| BHIV QCG (`aer_simulator` / `qiskit-aer-local`) | **VERIFIED LIVE** | `GET /quantum/backends` + live `SAMACHAR_SIGNAL_RANKING` execute + ECDSA/Merkle cert verified against `https://qsutra.blackholeinfiverse.com` |
+| BHIV QCG (IBM Cloud QPU `QUANTUM_LIVE`) | **BLOCKED (EXTERNAL)** | Live QCG reports `live_qpu_available: false`; `requires_live_hardware=True` fails closed (`503 QUANTUM_HARDWARE_BLOCKED`) |
+| BHIV Auth (`blackhole_auth` / Pravesh) | **IMPLEMENTED / PENDING LIVE SECRET** | Code verified locally (`6/6` in `test_bhiv_auth.py`); remote `apps.json` (`181225f`) registered; awaiting live `JWT_SECRET` + `*.blackholeinfiverse.com` cookie E2E |
+| SVACS Mapper & Contract Validator | **VERIFIED UNIT/MOCK** | Passing SVACS boundary & validation tests (`test_svacs_*`, `test_convergence_boundaries.py`) |
+| Bucket / Vision Runtime Clients | **IMPLEMENTED / BLOCKED ON URLS** | `BUCKET_URL` and `VISION_RUNTIME_URL` unset in standalone local `.env`; `BucketClient` stale `parent_hash` retry disabled |
+| TANTRA / VAJRA / InsightFlow / MASTERDB | **MISSING IN REPO** | Zero runtime connectors in `bhiv-News-Ai` (verified standalone by Assurance outside Samachar caller) |

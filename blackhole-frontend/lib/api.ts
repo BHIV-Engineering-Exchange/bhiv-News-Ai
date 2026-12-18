@@ -83,6 +83,7 @@ export async function checkBackendHealth(): Promise<boolean> {
   try {
     const response = await fetch(`${API_BASE}/health`, {
       method: 'GET',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'ngrok-skip-browser-warning': 'true',
@@ -115,7 +116,7 @@ export async function runUnifiedWorkflow(url: string): Promise<WorkflowResult> {
  * Step 1 of the new workflow: Create a news item
  */
 export async function initiateNewsAnalysis(url: string): Promise<string> {
-  const response = await fetch(`${API_BASE}/api/news`, {
+  const response = await bhivFetch(`${API_BASE}/api/news`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -141,7 +142,7 @@ export async function initiateNewsAnalysis(url: string): Promise<string> {
  * Step 2 of the new workflow: Trigger processing
  */
 export async function triggerPipeline(newsId: string): Promise<any> {
-  const response = await fetch(`${API_BASE}/api/bhiv/process`, {
+  const response = await bhivFetch(`${API_BASE}/api/bhiv/process`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -169,7 +170,7 @@ async function runLegacyWorkflow(url: string): Promise<WorkflowResult> {
   const timeoutId = setTimeout(() => controller.abort(), 15000)
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await bhivFetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -335,7 +336,7 @@ export async function testIndividualTool(tool: string, payload: any): Promise<an
       throw new Error(`Unknown tool: ${tool}`)
     }
 
-    const response = await fetch(`${API_BASE}${endpoint}`, {
+    const response = await bhivFetch(`${API_BASE}${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -359,7 +360,7 @@ export async function testIndividualTool(tool: string, payload: any): Promise<an
  */
 export async function getDetailedPipelineStatus(newsId: string): Promise<any> {
   try {
-    const response = await fetch(`${API_BASE}/api/processed/${newsId}`)
+    const response = await bhivFetch(`${API_BASE}/api/processed/${newsId}`)
     if (!response.ok) throw new Error('Status poll failed')
     return await response.json()
   } catch (error) {
@@ -372,7 +373,7 @@ export async function getDetailedPipelineStatus(newsId: string): Promise<any> {
  * Fetches a single news item by ID
  */
 export async function getNewsItemById(newsId: string): Promise<any> {
-  const response = await fetch(`${API_BASE}/api/news/${newsId}`)
+  const response = await bhivFetch(`${API_BASE}/api/news/${newsId}`)
   if (!response.ok) throw new Error('Failed to fetch news item')
   const result = await response.json()
   return result.data
@@ -383,7 +384,7 @@ export async function getNewsItemById(newsId: string): Promise<any> {
  */
 export async function getAvailableCategories(): Promise<{ categories: string[], counts: Record<string, number> }> {
   try {
-    const response = await fetch(`${API_BASE}/api/categories`)
+    const response = await bhivFetch(`${API_BASE}/api/categories`)
     if (!response.ok) throw new Error('Failed to fetch categories')
     const data = await response.json()
     return {
@@ -401,7 +402,7 @@ export async function getAvailableCategories(): Promise<{ categories: string[], 
  */
 export async function getAudioAvailability(newsId: string): Promise<{ available: boolean, url: string | null }> {
   try {
-    const response = await fetch(`${API_BASE}/api/audio/${newsId}`)
+    const response = await bhivFetch(`${API_BASE}/api/audio/${newsId}`)
     if (!response.ok) throw new Error('Audio check failed')
     const data = await response.json()
     return {
@@ -414,6 +415,98 @@ export async function getAudioAvailability(newsId: string): Promise<{ available:
   }
 }
 
+export interface DashboardTelemetryResponse {
+  status: string
+  timestamp: string
+  metrics: {
+    total_analyses: number
+    success_rate: number
+    avg_processing_time_s: number
+    active_users: number
+    scraped_news_count: number
+    stored_intelligence_traces: number
+    replay_store_entries: number
+  }
+  recent_activity: Array<{
+    id: number | string
+    endpoint: string
+    timestamp: string
+    user_id?: string | null
+    response_status: number
+    response_time: number
+    status: 'completed' | 'failed'
+  }>
+  endpoint_breakdown: Array<{
+    endpoint: string
+    count: number
+    avg_time: number
+  }>
+  services: Array<{
+    service: string
+    status: string
+    detail: string
+  }>
+}
+
+export async function getDashboardTelemetry(): Promise<DashboardTelemetryResponse | null> {
+  try {
+    const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/telemetry`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+    })
+    if (!response.ok) {
+      return null
+    }
+    return await response.json()
+  } catch (error) {
+    console.warn('Telemetry unavailable:', error)
+    return null
+  }
+}
+
+export interface LiveFeedItem extends Partial<SankalpItem> {
+  id: string
+  title?: string
+  description?: string
+  summary?: string
+  url?: string
+  source?: string
+  category?: string
+  timestamp?: string
+  origin?: 'scraped_db' | 'output_store' | 'sankalp_export'
+}
+
+export async function getLiveIntelligenceFeed(): Promise<{
+  items: LiveFeedItem[]
+  generated_at?: string
+  sankalp_snapshot_generated_at?: string | null
+}> {
+  try {
+    const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/live-feed`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+    })
+    if (response.ok) {
+      const data = await response.json()
+      return {
+        items: Array.isArray(data.items) ? data.items : [],
+        generated_at: data.generated_at,
+        sankalp_snapshot_generated_at: data.sankalp_snapshot_generated_at ?? null,
+      }
+    }
+  } catch (error) {
+    console.warn('Live intelligence feed unavailable:', error)
+  }
+
+  return await getSankalpFeed()
+}
+
 export async function getBackendStatus(): Promise<{
   status: string
   services: { [key: string]: any }
@@ -421,7 +514,7 @@ export async function getBackendStatus(): Promise<{
   version: string
 }> {
   try {
-    const response = await fetch(`${API_BASE}/health`)
+    const response = await fetch(`${API_BASE}/health`, { credentials: 'include' })
     if (!response.ok) {
       throw new Error('Backend not responding')
     }
@@ -436,6 +529,7 @@ export async function getBackendStatus(): Promise<{
 // Sankalp (Insight Node) API Integration
 // ============================================================================
 
+import { bhivFetch } from './bhivFetch'
 import { buildSecureHeaders } from './security'
 
 export interface SankalpItem {
@@ -506,7 +600,7 @@ export async function getSankalpFeed(): Promise<SankalpFeedResponse> {
     // If Sankalp doesn't expose this, we'll need to adjust
     let response: Response
     try {
-      response = await fetch(url, {
+      response = await bhivFetch(url, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -533,7 +627,7 @@ export async function getSankalpFeed(): Promise<SankalpFeedResponse> {
 
       let fallbackResponse: Response
       try {
-        fallbackResponse = await fetch(fallbackUrl, {
+        fallbackResponse = await bhivFetch(fallbackUrl, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
@@ -603,7 +697,7 @@ async function submitSankalpFeedback(
   }
   const secureHeaders = await buildSecureHeaders(url, 'POST', body)
 
-  const response = await fetch(url, {
+  const response = await bhivFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -629,7 +723,7 @@ export async function requeueItem(itemId: string): Promise<{ id: string; requeue
     const body = { id: itemId }
     const secureHeaders = await buildSecureHeaders(url, 'POST', body)
 
-    const response = await fetch(url, {
+    const response = await bhivFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

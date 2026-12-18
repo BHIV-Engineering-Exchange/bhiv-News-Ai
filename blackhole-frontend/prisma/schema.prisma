@@ -24,7 +24,6 @@ model User {
   isActive           Boolean   @default(true)
   
   // Relations
-  newsArticles       ScrapedNews[]
   sessions           Session[]
   emailVerifications EmailVerification[]
   passwordResets     PasswordReset[]
@@ -61,9 +60,12 @@ model ScrapedNews {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   
-  // Relations
+  // External BHIV Auth ownership metadata (decoupled from local User FK)
   userId         String?
-  user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  tenantId       String?
+
+  @@index([userId])
+  @@index([tenantId])
 }
 
 model EmailVerification {

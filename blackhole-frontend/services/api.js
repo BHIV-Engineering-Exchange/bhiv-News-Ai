@@ -4,6 +4,7 @@
  * Compatible with existing backend endpoints
  */
 
+import { bhivFetch } from '../lib/bhivFetch'
 import { buildSecureHeaders } from '../lib/security'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_NOOPUR_API_BASE || 'https://news-ai-1l4d.onrender.com';
@@ -15,6 +16,7 @@ async function checkBackendAvailability() {
   try {
     const response = await fetch(`${API_BASE_URL}/health`, {
       method: 'GET',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'ngrok-skip-browser-warning': 'true',
@@ -54,7 +56,7 @@ class APIService {
       const url = `${API_BASE_URL}${endpoint}`
       const method = options.method || 'GET'
 
-      const response = await fetch(url, {
+      const response = await bhivFetch(url, {
         ...options,
         headers: {
           'Content-Type': 'application/json',
