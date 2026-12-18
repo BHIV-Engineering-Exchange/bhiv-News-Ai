@@ -2,11 +2,11 @@
 
 import { useState } from 'react'
 import { ThumbsUp, ThumbsDown, SkipForward, CheckCircle, Flag, MessageSquare } from 'lucide-react'
-import { submitFeedback, type SankalpItem, type FeedbackSignals } from '@/lib/api'
+import { submitFeedback, type NewsFeedItem, type FeedbackSignals } from '@/lib/api'
 
 interface FeedbackPanelProps {
   newsId: string
-  item?: Partial<SankalpItem>
+  item?: Partial<NewsFeedItem>
   currentFeedback?: {
     likes: number
     skips: number

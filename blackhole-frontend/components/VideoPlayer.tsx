@@ -47,32 +47,7 @@ export default function VideoPlayer({ videos, title = "Related Videos" }: VideoP
     setIsMounted(true)
   }, [])
 
-  // Use default videos if none provided
-  const defaultVideos: Video[] = [
-    {
-      title: "AI News Analysis Demo - Blackhole Infiverse LLP",
-      url: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-      thumbnail: "https://img.youtube.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
-      duration: "3:24",
-      source: "Demo"
-    },
-    {
-      title: "Advanced Web Scraping Techniques",
-      url: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-      thumbnail: "https://img.youtube.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
-      duration: "5:17",
-      source: "Demo"
-    },
-    {
-      title: "News Authenticity Verification",
-      url: "https://www.youtube.com/embed/dQw4w9WgXcQ",
-      thumbnail: "https://img.youtube.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
-      duration: "4:52",
-      source: "Demo"
-    }
-  ]
-
-  const videoList = videos.length > 0 ? videos : defaultVideos
+  const videoList = videos
   const currentVideoData = videoList[currentVideo]
 
   // Extract YouTube video ID from URL
@@ -324,6 +299,25 @@ export default function VideoPlayer({ videos, title = "Related Videos" }: VideoP
         </text>
       </svg>
     `)}`
+  }
+
+  if (videoList.length === 0) {
+    return (
+      <div className="glass-effect rounded-2xl p-6 border border-white/20 sticky top-8">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-xl font-semibold text-white">{title}</h3>
+        </div>
+        <div className="aspect-video bg-black/40 rounded-lg border border-white/10 flex items-center justify-center p-6 text-center">
+          <div>
+            <Play className="w-10 h-10 text-purple-400/60 mx-auto mb-3" />
+            <p className="text-sm text-gray-300 font-medium mb-1">No related news videos yet</p>
+            <p className="text-xs text-gray-500">
+              Analyze an article to search for matching news coverage.
+            </p>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

@@ -4,8 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Header from '../../components/Header'
 import BackendStatus from '../../components/BackendStatus'
-import { checkBackendHealth, getLiveIntelligenceFeed, type LiveFeedItem } from '../../lib/api'
-import { bhivFetch } from '../../lib/bhivFetch'
+import { checkBackendHealth, getSamacharNewsFeed, type NewsFeedItem } from '../../lib/api'
 import { getSavedNews, removeSavedNews, SavedNewsItem } from '../../lib/newsStorage'
 import { Search, Filter, TrendingUp, Clock, Globe, Newspaper, Trash2, PlayCircle, X } from 'lucide-react'
 
@@ -96,12 +95,12 @@ export default function NewsFeed() {
 
   const loadNewsFeed = async () => {
     try {
-      const feed = await getLiveIntelligenceFeed()
-      const items = feed.items.map((item: LiveFeedItem) => {
-        const title = typeof item.title === 'string' ? item.title : (typeof item.script === 'string' ? item.script.substring(0, 100) : 'Untitled')
+      const feed = await getSamacharNewsFeed({ limit: 60 })
+      const items = feed.items.map((item: NewsFeedItem) => {
+        const title = typeof item.title === 'string' ? item.title : 'Untitled'
         const description = typeof item.description === 'string'
           ? item.description
-          : (typeof item.script === 'string' ? item.script : (item.summary_medium || item.summary_short || item.summary || ''))
+          : (item.summary || item.summary_medium || item.summary_short || '')
         return {
           id: item.id || `item-${Date.now()}-${Math.random()}`,
           title: String(title || 'Untitled'),
@@ -109,14 +108,9 @@ export default function NewsFeed() {
           url: String(item.url || item.id || ''),
           source: String(item.source || extractSourceFromUrl(item.id || '') || 'Unknown'),
           category: String(item.category || 'general'),
-          publishedAt: item.timestamp ? formatTimeAgo(item.timestamp) : 'Recently',
-          readTime: item.audio_duration ? `${Math.ceil(item.audio_duration)}s audio` : undefined,
-          script: typeof item.script === 'string' ? item.script : '',
-          tone: typeof item.tone === 'string' ? item.tone : '',
-          audio_path: typeof item.audio_path === 'string' ? item.audio_path : '',
-          priority_score: typeof item.priority_score === 'number' ? item.priority_score : 0,
-          trend_score: typeof item.trend_score === 'number' ? item.trend_score : 0,
-          audio_duration: typeof item.audio_duration === 'number' ? item.audio_duration : 0,
+          imageUrl: item.imageUrl,
+          publishedAt: (item.publishedAt || item.timestamp) ? formatTimeAgo(String(item.publishedAt || item.timestamp)) : 'Recently',
+          readTime: item.readTime,
           isScraped: item.origin === 'scraped_db'
         }
       })
@@ -150,8 +144,7 @@ export default function NewsFeed() {
   })
 
   const handleAnalyzeArticle = (url: string) => {
-    // Navigate to home page with the URL pre-filled
-    router.push(`/?url=${encodeURIComponent(url)}`)
+    router.push(`/analyze?url=${encodeURIComponent(url)}`)
   }
 
   const handleNewsCardClick = (news: NewsItem) => {
@@ -167,19 +160,8 @@ export default function NewsFeed() {
     console.log('🗑️ Delete button clicked for:', id)
     if (confirm('Remove this article permanently?')) {
       try {
-        console.log('🗑️ Sending DELETE request to /api/scraped-news?id=' + id)
-        const response = await bhivFetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
-        console.log('🗑️ DELETE response status:', response.status)
-        const result = await response.json()
-        console.log('🗑️ DELETE response body:', result)
-        
-        console.log('🗑️ Updating UI state, removing article:', id)
-        setNewsItems(prev => {
-          const filtered = prev.filter(item => item.id !== id)
-          console.log('🗑️ Articles before:', prev.length, 'after:', filtered.length)
-          return filtered
-        })
-        console.log('✅ Article deletion complete')
+        await removeSavedNews(id)
+        setNewsItems(prev => prev.filter(item => item.id !== id))
       } catch (error) {
         console.error('❌ Failed to delete:', error)
       }

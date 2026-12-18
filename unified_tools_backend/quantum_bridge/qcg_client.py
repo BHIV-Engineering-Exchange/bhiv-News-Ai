@@ -25,13 +25,55 @@ class QCGUnavailableError(QCGError):
 
 
 class QCGHardwareBlockedError(QCGError):
-    """Raised when requires_live_hardware=True cannot be satisfied honestly."""
+    """Raised when QCG explicitly blocks execution or live QPU is unavailable."""
+
+    def __init__(self, message: str, *, blocked_reason: Optional[str] = None, details: Any = None):
+        super().__init__(message)
+        self.blocked_reason = blocked_reason or message
+        self.details = details
 
 
 def _resolve_qcg_base_url(explicit_url: Optional[str] = None) -> str:
-    candidate = (explicit_url if explicit_url is not None else os.getenv("QCG_BASE_URL", "")) or ""
+    candidate = (
+        explicit_url
+        if explicit_url is not None
+        else (os.getenv("QCG_BASE_URL") or os.getenv("QCG_URL") or "")
+    ) or ""
     cleaned = candidate.strip().rstrip("/")
     return cleaned or DEFAULT_QCG_BASE_URL
+
+
+def extract_qcg_blocked_reason(payload: Any) -> Optional[str]:
+    """
+    Extract explicit QCG BLOCKED reason from a parsed JSON response body.
+
+    Returns a non-empty reason string when QCG explicitly reports
+    execution_path=='BLOCKED' or status=='FAILED' with error/blocked_reason.
+    Returns None for non-dict payloads or non-BLOCKED responses.
+    """
+    if not isinstance(payload, dict):
+        return None
+
+    qcg_resp = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+    orch = qcg_resp.get("orchestrator_result") if isinstance(qcg_resp.get("orchestrator_result"), dict) else {}
+    clf = orch.get("classified_result") if isinstance(orch.get("classified_result"), dict) else {}
+
+    exec_path = str(qcg_resp.get("execution_path") or clf.get("execution_path") or "").strip().upper()
+    classification = str(qcg_resp.get("classification") or clf.get("classification") or "").strip().upper()
+    status = str(payload.get("status") or "").strip().upper()
+    reason = str(
+        clf.get("blocked_reason")
+        or payload.get("error")
+        or qcg_resp.get("error")
+        or payload.get("detail")
+        or ""
+    ).strip()
+
+    if exec_path == "BLOCKED" or classification == "BLOCKED":
+        return reason or "QCG execution blocked"
+    if status == "FAILED" and reason:
+        return reason
+    return None
 
 
 def _resolve_timeout(explicit_timeout: Optional[float] = None) -> float:
@@ -165,10 +207,10 @@ class QCGClient:
         try:
             parsed_body = response.json()
         except ValueError:
-            parsed_body = {"raw_text": response.text}
+            parsed_body = None
 
         if response.status_code == 422:
-            detail = parsed_body.get("detail") if isinstance(parsed_body, dict) else parsed_body
+            detail = parsed_body.get("detail") if isinstance(parsed_body, dict) else (parsed_body or response.text)
             raise QCGValidationError(
                 f"QCG rejected circuit payload at {path}: {detail}",
                 status_code=422,
@@ -176,6 +218,13 @@ class QCGClient:
             )
 
         if response.status_code >= 500:
+            blocked_reason = extract_qcg_blocked_reason(parsed_body)
+            if blocked_reason is not None:
+                raise QCGHardwareBlockedError(
+                    blocked_reason,
+                    blocked_reason=blocked_reason,
+                    details=parsed_body,
+                )
             raise QCGUnavailableError(
                 f"QCG returned HTTP {response.status_code} from {path}"
             )
@@ -188,10 +237,10 @@ class QCGClient:
                     details=parsed_body,
                 )
             raise QCGError(
-                f"QCG returned HTTP {response.status_code} from {path}: {parsed_body}"
+                f"QCG returned HTTP {response.status_code} from {path}: {parsed_body if parsed_body is not None else response.text}"
             )
 
-        return parsed_body
+        return parsed_body if parsed_body is not None else {"raw_text": response.text}
 
     def get_backends(self) -> Dict[str, Any]:
         """Call GET /quantum/backends and return backend honesty metadata."""

@@ -18,7 +18,7 @@ function mapFeedItem(item: LiveFeedItem) {
     title: item.title || 'Untitled article',
     source: item.source || 'Unknown source',
     category: item.category || 'general',
-    origin: item.origin || 'sankalp_export',
+    origin: item.origin || 'rss_feed',
     status: 'completed',
     timestamp: item.timestamp || new Date().toISOString(),
     summary: item.summary_medium || item.summary_short || item.summary || item.description || item.script || '',

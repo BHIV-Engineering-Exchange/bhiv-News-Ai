@@ -176,7 +176,12 @@ def execute_quantum_bridge(
     )
     qasm_sha256 = hashlib.sha256(qasm_str.encode("utf-8")).hexdigest()
 
-    base_url = (qcg_url or os.getenv("QCG_URL", "http://127.0.0.1:8000")).rstrip("/")
+    base_url = (
+        qcg_url
+        or os.getenv("QCG_BASE_URL")
+        or os.getenv("QCG_URL")
+        or "https://qsutra.blackholeinfiverse.com"
+    ).strip().rstrip("/") or "https://qsutra.blackholeinfiverse.com"
     submit_payload = {
         "workload_type": "QUANTUM",
         "problem_size": req.num_nodes,
@@ -194,9 +199,8 @@ def execute_quantum_bridge(
 
     try:
         resp = requests.post(f"{base_url}/hybrid/submit", json=submit_payload, timeout=timeout_seconds)
-        data = resp.json()
     except Exception as exc:
-        if req.allow_classical_fallback:
+        if req.allow_classical_fallback and not req.require_live_hardware:
             classical = solve_maxcut_classical(num_nodes=req.num_nodes, edges=req.edges)
             return 200, _record_bridge_evidence({
                 "status": "SUCCESS",
@@ -221,16 +225,73 @@ def execute_quantum_bridge(
             "is_live_hardware": False,
         }
 
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+
+    # Non-JSON 5xx outage triggers honest classical fallback when permitted
+    if resp.status_code >= 500 and not isinstance(data, dict):
+        if req.allow_classical_fallback and not req.require_live_hardware:
+            classical = solve_maxcut_classical(num_nodes=req.num_nodes, edges=req.edges)
+            return 200, _record_bridge_evidence({
+                "status": "SUCCESS",
+                "execution_state": "CLASSICAL_FALLBACK",
+                "trace_id": trace_id,
+                "schema_version": BRIDGE_SCHEMA_VERSION,
+                "qasm_sha256": qasm_sha256,
+                "backend_identity": "samachar_classical_maxcut",
+                "is_simulator": False,
+                "is_live_hardware": False,
+                "fallback_reason": f"QCG outage HTTP {resp.status_code}",
+                "classical_result": classical,
+                "counts": None,
+            })
+        return 503, {
+            "status": "BLOCKED",
+            "execution_state": "BLOCKED",
+            "trace_id": trace_id,
+            "schema_version": BRIDGE_SCHEMA_VERSION,
+            "reason": f"QCG returned HTTP {resp.status_code} and fallback is unavailable",
+            "is_simulator": False,
+            "is_live_hardware": False,
+        }
+
     # Parse QCG InvocationResult
     qcg_resp = data.get("response", {}) if isinstance(data, dict) else {}
-    orch = qcg_resp.get("orchestrator_result", {})
-    clf = orch.get("classified_result", {})
-    r_payload = clf.get("result_payload", {})
+    orch = qcg_resp.get("orchestrator_result", {}) if isinstance(qcg_resp, dict) else {}
+    clf = orch.get("classified_result", {}) if isinstance(orch, dict) else {}
+    r_payload = clf.get("result_payload", {}) if isinstance(clf, dict) else {}
     exec_path = qcg_resp.get("execution_path") or clf.get("execution_path")
     classification = qcg_resp.get("classification") or clf.get("classification")
+    explicit_reason = (
+        clf.get("blocked_reason")
+        or (data.get("error") if isinstance(data, dict) else None)
+        or qcg_resp.get("error")
+    )
+    is_explicit_blocked = (
+        exec_path == "BLOCKED"
+        or (isinstance(data, dict) and data.get("status") == "FAILED" and bool(explicit_reason))
+    )
 
-    if resp.status_code >= 400 or data.get("status") == "FAILED" or exec_path == "BLOCKED":
-        if req.allow_classical_fallback and not req.require_live_hardware:
+    if is_explicit_blocked:
+        reason = str(explicit_reason or "QCG execution blocked")
+        return 503, {
+            "status": "BLOCKED",
+            "execution_state": "BLOCKED",
+            "trace_id": trace_id,
+            "qcg_trace_id": orch.get("trace_id"),
+            "schema_version": BRIDGE_SCHEMA_VERSION,
+            "blocked_reason": reason,
+            "error": reason,
+            "reason": reason,
+            "backend_identity": qcg_resp.get("provider_id"),
+            "is_simulator": False,
+            "is_live_hardware": False,
+        }
+
+    if resp.status_code >= 400:
+        if req.allow_classical_fallback and not req.require_live_hardware and resp.status_code >= 500:
             classical = solve_maxcut_classical(num_nodes=req.num_nodes, edges=req.edges)
             return 200, _record_bridge_evidence({
                 "status": "SUCCESS",
@@ -242,17 +303,17 @@ def execute_quantum_bridge(
                 "backend_identity": "samachar_classical_maxcut",
                 "is_simulator": False,
                 "is_live_hardware": False,
-                "fallback_reason": clf.get("blocked_reason") or "QCG execution blocked",
+                "fallback_reason": f"QCG HTTP {resp.status_code}",
                 "classical_result": classical,
                 "counts": None,
             })
-        return 503, {
+        return 503 if resp.status_code >= 500 else resp.status_code, {
             "status": "BLOCKED",
             "execution_state": "BLOCKED",
             "trace_id": trace_id,
             "qcg_trace_id": orch.get("trace_id"),
             "schema_version": BRIDGE_SCHEMA_VERSION,
-            "reason": clf.get("blocked_reason") or "QCG blocked execution",
+            "reason": str(explicit_reason or f"QCG returned HTTP {resp.status_code}"),
             "backend_identity": qcg_resp.get("provider_id"),
             "is_simulator": False,
             "is_live_hardware": False,
