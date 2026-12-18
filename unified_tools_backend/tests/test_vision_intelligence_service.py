@@ -94,22 +94,24 @@ def test_vision_intelligence_replay_preserves_canonical_provenance():
     service.intelligence_service = Mock()
 
     image_bytes = b"test-image-content"
+    ctx_first = {
+        "execution_id": "EXEC-VISION-TEST-001",
+        "trace_id": "SAM-VISION-TEST-001",
+    }
+    ctx_second = {
+        "execution_id": "EXEC-VISION-TEST-002",
+        "trace_id": "SAM-VISION-TEST-002",
+    }
     first_result = service.process(
         image_bytes=image_bytes,
         filename="test.png",
-        execution_context={
-            "execution_id": "exec-test-001",
-            "trace_id": "SAM-vision-test-001",
-        },
+        execution_context=ctx_first,
         content_type="image/png",
     )
     second_result = service.process(
         image_bytes=image_bytes,
         filename="test.png",
-        execution_context={
-            "execution_id": "exec-test-002",
-            "trace_id": "SAM-vision-test-002",
-        },
+        execution_context=ctx_second,
         content_type="image/png",
     )
 

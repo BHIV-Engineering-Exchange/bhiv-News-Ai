@@ -110,14 +110,15 @@ def test_comprehensive_news_analysis_endpoint():
         body = response.json()
         assert "success" in body
         assert "data" in body
-        pipeline_data = body["data"]
-        assert isinstance(pipeline_data.get("pipeline_steps"), list)
-        assert "analysis_summary" in pipeline_data
-        assert "errors" in pipeline_data
+        payload = body["data"]
+        assert payload.get("url") == test_url
+        assert isinstance(payload.get("pipeline_steps"), list)
+        assert isinstance(payload.get("processing_times"), dict)
+        assert "analysis_summary" in payload
+        assert "errors" in payload
         if body.get("success"):
-            assert pipeline_data.get("url") == test_url
-            assert "total_processing_time" in pipeline_data or "processing_times" in pipeline_data
-            assert "pipeline_success" in pipeline_data
+            assert "total_processing_time" in payload
+            assert "pipeline_success" in payload
 
 
 def test_comprehensive_news_analysis_validation():
