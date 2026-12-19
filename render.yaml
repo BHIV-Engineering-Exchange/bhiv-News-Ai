@@ -26,6 +26,8 @@ services:
         fromSecret: BLACKHOLE_LLM_URL
       - key: BLACKHOLE_LLM_MODEL
         value: "llama3.1"
+      - key: STT_SERVICE_URL
+        value: "http://163.128.209.18:8020"
     healthCheckPath: /health
 
   # Frontend Service
@@ -50,4 +52,4 @@ services:
       - key: NEXT_PUBLIC_SANKALP_API_BASE
         fromSecret: NEXT_PUBLIC_SANKALP_API_BASE
       - key: NEXT_PUBLIC_API_URL
-        value: "https://news-ai-backend.onrender.com"
+        value: "https://news-ai-1l4d.onrender.com"

@@ -44,3 +44,6 @@ ENV/
 .venv/
 
 output/
+unified_tools_backend/*.db
+unified_tools_backend/*.db-*
+unified_tools_backend/replay_store.json

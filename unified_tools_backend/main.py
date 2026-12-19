@@ -6990,15 +6990,16 @@ async def login(request: LoginRequest):
 
 @app.get("/health")
 def health():
+    from database import get_db_status
+
+    db_status = get_db_status()
     return {
-        "status": "healthy",
+        "status": "healthy" if db_status["connected"] else "degraded",
+        "app_status": "ok",
         "timestamp": datetime.now().isoformat(),
         "services": {
-            "database": {
-                "connected": True,
-                "type": "postgresql"
-            }
-        }
+            "database": db_status,
+        },
     }
 
 upload_router = APIRouter(route_class=BoundedUploadRoute)
@@ -8011,6 +8012,18 @@ from runtime.quantum_bridge_client import create_quantum_bridge_router
 
 app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
 app.include_router(create_quantum_bridge_router())
+
+
+@app.get("/api/v1/stt/health", dependencies=[Depends(require_read_access)], tags=["STT"])
+async def stt_health():
+    from runtime.stt_client import STTClient
+    return await STTClient().check_health()
+
+
+@app.post("/api/v1/stt/transcribe", dependencies=[Depends(require_real_user)], tags=["STT"])
+async def stt_transcribe(audio: UploadFile = File(...)):
+    from runtime.stt_client import STTClient
+    return await STTClient().transcribe_upload(audio)
 
 
 if __name__ == "__main__":
