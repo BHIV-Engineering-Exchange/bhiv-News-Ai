@@ -169,7 +169,7 @@ async function runLegacyWorkflow(url: string): Promise<WorkflowResult> {
   const secureHeaders = await buildSecureHeaders(endpoint, 'POST', body)
 
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 45000)
+  const timeoutId = setTimeout(() => controller.abort(), 120000)
 
   try {
     const response = await bhivFetch(endpoint, {
@@ -200,7 +200,7 @@ async function runLegacyWorkflow(url: string): Promise<WorkflowResult> {
   } catch (error: any) {
     clearTimeout(timeoutId)
     if (error?.name === 'AbortError') {
-      throw new Error('Backend timeout after 45s')
+      throw new Error('Backend timeout after 120s')
     }
     throw error
   }
