@@ -847,7 +847,7 @@ class ScrapingService:
         print("[CONTENT] Extracting article content...")
         
         # Remove unwanted elements first
-        for unwanted in soup.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad', 'noscript']):
+        for unwanted in soup.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption', 'noscript']):
             unwanted.decompose()
         
         # Common news article content selectors
@@ -863,7 +863,7 @@ class ScrapingService:
             content_elem = soup.select_one(selector)
             if content_elem:
                 # Remove unwanted elements within the content
-                for unwanted in content_elem.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad']):
+                for unwanted in content_elem.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption']):
                     unwanted.decompose()
 
                 content = content_elem.get_text(separator=' ', strip=True)
@@ -879,7 +879,7 @@ class ScrapingService:
         for area in main_areas:
             if area:
                 # Remove unwanted elements
-                for unwanted in area.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad']):
+                for unwanted in area.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption']):
                     unwanted.decompose()
                 
                 content = area.get_text(separator=' ', strip=True)
@@ -3337,7 +3337,7 @@ class SummarizingService:
             llm_res = await SamacharLLMClient.complete_text(
                 system_prompt="You are a concise, factual news editor.",
                 user_prompt=prompt,
-                max_tokens=max(48, int(max_length / 2)),
+                max_tokens=max(512, max_length),
                 temperature=0.2,
                 timeout=20.0,
             )
@@ -6103,7 +6103,7 @@ async def unified_news_workflow(request: Dict[str, Any]):
 
         summarization_result = await SummarizingService.summarize_text(
             text=content_to_summarize,
-            max_length=150,
+            max_length=550,
             style="concise"
         )
         workflow_result["processing_time"]["summarization"] = round(time.time() - start_time, 2)
