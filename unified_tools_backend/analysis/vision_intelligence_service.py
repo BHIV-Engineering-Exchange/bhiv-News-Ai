@@ -147,6 +147,7 @@ class VisionIntelligenceService:
 
             intelligence_input = {
                 "title": "",
+                "source": f"vision_runtime:{filename}" if filename else "vision_runtime",
                 "content": normalized_ocr_text,
                 "publication_date": ""
             }

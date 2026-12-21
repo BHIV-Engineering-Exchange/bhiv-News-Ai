@@ -128,3 +128,68 @@ Set-Location blackhole-frontend
 npx tsc --noEmit
 npm run build
 ```
+
+---
+
+## 10. BHIV-SAM-GUP-AIML-02 — Final Group-Mandate Closure Addendum (21 December 2026)
+
+> Preserves all 19 December 2026 and earlier 21 December 2026 sections above unchanged.
+
+### Repository Safety & Baseline Note
+- **Working branch:** `tanishka/intelligence-validation-dec2026` at `50c52d1` (merges `origin/main` `625abed` into `8d640bc`).
+- **Expected base commit check (`daaecc1`):** Verified after `git fetch origin --prune` — `origin/main` is at **`daaecc1`** (PR #14 merging `tanishka/intelligence-validation-dec2026` @ `50c52d1` + `f56fe42`, zero file overlap with AIML-02 edits). `git merge-base --is-ancestor daaecc1 origin/main` exited `0`; `git merge-base HEAD origin/main` = `50c52d1`. No reset/rebase/branch-switch/push was executed.
+- **Pre-existing untracked files preserved untouched:** `bhiv-News-Ai-quantum-audit/`, `quantum_bridge_callers.txt`, `sprint2_tests_after_{async,jwt,multipart,pymongo,setup}.txt`.
+- **Commit / Push Status:** Committed locally on `tanishka/intelligence-validation-dec2026` (awaiting explicit push authorization).
+
+### Bounded Defects Closed (`LOCAL`)
+| Defect ID | Status | Root Cause & Minimal Fix | Verification Evidence |
+| --- | --- | --- | --- |
+| **`MAL-003`** | **FIXED (`LOCAL`)** | `NewsIntelligenceService.process()` silently accepted records missing both `title` and `source`. Now rejects records missing both (`source`/`source_url`/`url`), preserves records with either, and passes explicit `source` from `ManualIntelligenceService` (via thread-safe `ContextVar`, preserving 1-arg `_process_intelligence_text` signature) and `VisionIntelligenceService`. | `Malformed`: **`9/10` → `10/10 PASS`** (`test_ingestion_and_normalization.py`) |
+| **`CON-005`** | **FIXED (`LOCAL`)** | `ConflictDetector` had no location conflict check. Added `LOCATION_FIELDS = ['location', 'geo']` and `ConflictType.LOCATION_INCONSISTENCY` with whitespace/case normalization and empty/`None` ignore rules. | `Conflicting`: **`7/10` → `10/10 PASS`** (`test_conflict_detection.py`) |
+| **`CON-007`** | **FIXED (`LOCAL`)** | `_are_opposing_terms()` did not normalize spaces/hyphens and `("normal", "above_normal")` was absent from `SEMANTIC_CONTRADICTION_PAIRS`. Added `_normalize_term()` and `("normal", "above_normal"): True`. | `Conflicting`: **`10/10 PASS`** (`test_con_007_semantic_prediction_normalization`) |
+| **`CON-008`** | **FIXED (`LOCAL`)** | `_get_timeline_inconsistencies()` checked only within the same `event_id` (and mixed different timestamp fields on a single event). Added cross-event comparison for `EVENT_DATE_FIELDS = ['event_date', 'event_time']` (preserving multi-source `published_at`/`timestamp` differences) and keyed legacy same-ID check on `(event_id, field)`. | `Conflicting`: **`10/10 PASS`** (`test_con_008_temporal_conflict_across_distinct_events`) |
+| **Date-backfill FP inflation** | **FIXED (`LOCAL`)** | Removed `Published:` injection from NER text and `result["dates"]` backfill in `NewsIntelligenceService.process()` (preserving `result["metadata"]` separately). Fixed hidden `entity_extractor.py:121` bug (`re.search(r"\d{3,}", value)` dropping every date with a 4-digit year) and removed overly broad `Published`/`Updated` regexes in `_is_valid_date()`. | Date `F1`: **`0.0769` → `1.0000`** (`TP=1, FP=0, FN=0`); Combined NER `F1`: **`0.5135` → `0.7600`** (`P=0.8636, R=0.6786`) |
+| **`DEF-ING-05`** | **FIXED (`LOCAL`)** | `DocumentPdfAdapter.extract_from_path()` (`942c917`) and `extract()` (`8d640bc`) already stream via `BoundedText()`. Hardened `extract()` to write inter-page `"\n"` before subsequent non-empty pages so exact `1 MiB` (`MAX_DOCUMENT_BYTES`) PDFs succeed cleanly without a spurious `DocumentLimitExceeded`. | `test_pdf_bounded_extraction.py` (`4/4 PASS`, incl. early abort & exact `1 MiB` boundary) |
+
+### CI-Runnable Intelligence Quality Suite (`LOCAL`)
+- **Directory:** `unified_tools_backend/tests/intelligence_quality/` (`conftest.py`, `test_ingestion_and_normalization.py`, `test_nlp_and_ner.py`, `test_conflict_detection.py`, `test_guptachar_and_retrieval.py`, `test_pdf_bounded_extraction.py`)
+- **Required Command:** `python -m pytest tests/intelligence_quality/ -v` (from `unified_tools_backend/`) → **`40 passed, 0 failed, 1 warning` (`13.06s`)**
+- **Dataset:** Uses canonical `docs/intelligence_validation/evaluation_dataset.jsonl` (`n=100` synthetic, zero external service dependencies).
+- **Updated Verification Totals (`LOCAL`):**
+  - `tests/intelligence_quality/`: **`40 passed, 0 failed`**
+  - Backend regression suite (26 files, incl. `test_intelligence_http_contract.py` & `test_manual_intelligence_service.py` re-run after `ContextVar` fix): **`199 passed, 0 failed, 1 skipped`** (note: initial run caught 1 signature regression in `test_concurrent_manual_replay_converges_on_the_original_trace`, resolved and re-verified `44/44 passed`)
+  - `intelligence_query/test_query_contract.py`: **`4 passed, 0 failed` (`0.26s`)**
+  - `test_truth_intelligence.py`: **`7/7 passed` (exit `0`)**
+  - **Combined unique total:** **`250 passed, 0 failed, 1 skipped`**
+  - `evaluation_results.json` (`run_evaluation.py`, `2026-12-21T10:09:49Z`): `ClassificationEngine` `1.0000`, `Sentiment` `0.8400` (`Macro F1 0.8312`), `NER` Loc `0.8571` / Org `0.6000` / Date **`1.0000`** / All **`0.7600`**, `Guptachar` `15/15`, `Malformed` **`10/10`**, `Conflicting` **`10/10`**, `Duplicates` `6/10` raw / `9/10` canonical, `Multimodal` `9 PASS / 1 BLOCKED`, `Search` `10/10` (`P@5=1.0, R@5=1.0, tz_bug=False`), `NIS latency` **`10.656 ms` mean / `19.934 ms` max**.
+  - `git diff --check`: exit **`0`**.
+
+### Verification Status Taxonomy
+- **`LOCAL`:** All AIML-02 bounded fixes, `tests/intelligence_quality/`, 26-file backend regression suite, `test_truth_intelligence.py`, `test_query_contract.py`, and `run_evaluation.py` re-run.
+- **`MOCKED`:** Streaming `_FakeReader` PDF limit doubles in `test_pdf_bounded_extraction.py` and mocked `VisionRuntimeClient` unit checks (explicitly distinguished from live Vision Runtime).
+- **`CI-VERIFIED`:** Pending push & GitHub Actions workflow execution (suite is CI-runnable locally with zero external deps).
+- **`STAGING-VERIFIED` / `LIVE-VERIFIED`:** Not achieved in this run for remote Pravesh, Vision Runtime, STT, Bucket, Cyber-Kavach, TANTRA, InsightFlow, or IBM Cloud QPU.
+- **`BLOCKED`:** See Phase 4A/4B/4C items below (all documented honestly without fabricated trace IDs or parity claims).
+
+### Group-Mandate Sign-Off Table (`BHIV-SAM-GUP-AIML-02`)
+
+| Reviewer / Role | Scope | Verification Status | Sign-Off | Date | Notes / Remaining Dependency |
+| --- | --- | --- | --- | --- | --- |
+| **Tanishka Rajkiran Vinodiya** (Owner — Intelligence & Validation) | `tests/intelligence_quality/`, `MAL-003`, `CON-005/007/008`, date-backfill fix, `DEF-ING-05`, reports & evidence links | **LOCAL** (code & tests verified; committed locally) | **READY FOR REVIEW** | 2026-12-21 | Pending push/PR authorization; `BHIV_Tanishka_Intelligence_Validation_Task.pdf` still absent; `origin/main` verified at `daaecc1` (zero overlap with `f56fe42`). |
+| **Kanishk Singh** (Co-Reviewer — Platform/UI) | Phase 4A: `/dashboard`, `/feed`, `/live`, `/stt` rendered parity vs `/api/v1/telemetry`, `/api/v1/live-feed`, `/api/v1/stt/*` | **BLOCKED / PENDING** | **PENDING** | — | See `08_DASHBOARD_DATA_TRUTH_MATRIX.md` Phase 4A; requires live browser parity capture, Postgres `DATABASE_URL`/`DIRECT_URL` for Prisma `DELETE`, and live STT backend. |
+| **Ishan Shirode** (Co-Reviewer — Security/Contracts) | Phase 4B: Live multimodal/STT, `VISION_RUNTIME_URL` off `:8080`, Option B `BHIV_AUTH_STRICT=true`, `> 1 MiB` staging negative tests, restricted-data leakage & `DEF-SEC-05` | **BLOCKED / PENDING** | **PENDING** | — | See `09_MULTIMODAL_INTELLIGENCE_VALIDATION.md` Phase 4B and `DEF_SEC_05_CONSOLIDATION_PLAN.md`. |
+| **Ganesh Vishwakarma** (Accountable Lead) | Phase 4C: Real E2E trace capture (`TANTRA`, `Bucket`, `InsightFlow`), concurrent load ramp (`100 → 500 → 1,000+`), final mandate closure | **BLOCKED / PENDING** | **PENDING** | — | See `10_INTELLIGENCE_INTEGRATION_TRACE.md` Phase 4C; endpoints & staging load harness not yet provisioned. |
+
+### Evidence Links (Reusing Existing Stores — No Duplicate Registries)
+- `docs/intelligence_validation/evaluation_results.json`
+- `docs/intelligence_validation/MODEL_EVALUATION_REPORT.md`
+- `docs/intelligence_validation/03_DATA_QUALITY_REPORT.md`
+- `docs/intelligence_validation/06_ENTITY_EVENT_EXTRACTION_REPORT.md`
+- `docs/intelligence_validation/07_SEARCH_RETRIEVAL_EVALUATION.md`
+- `docs/intelligence_validation/08_DASHBOARD_DATA_TRUTH_MATRIX.md`
+- `docs/intelligence_validation/09_MULTIMODAL_INTELLIGENCE_VALIDATION.md`
+- `docs/intelligence_validation/10_INTELLIGENCE_INTEGRATION_TRACE.md`
+- `docs/intelligence_validation/12_INTELLIGENCE_PERFORMANCE_REPORT.md`
+- `unified_tools_backend/tests/intelligence_quality/`
+- `unified_tools_backend/DEP/next_tasks.md`
+- `unified_tools_backend/evidence_packet/evidence_packet.md`

@@ -50,3 +50,20 @@ Evaluated `truth_intelligence.conflict_detector.ConflictDetector` + `query_engin
 
 - **Defect DEF-DQ-03 (P1 — FIXED):** `intelligence_query/query_engine.py` now uses `_parse_iso_utc()` for timezone-aware UTC comparisons (`tz_bug=False`; verified in `test_filter_events_normalizes_mixed_timezones_and_rejects_empty_ts`).
 - Prior Sprint 2 finding preserved: 2 unresolved title mismatches remain between `sankalp-insight-node/exports/weekly_report.csv` and `weekly_report.json` (provenance unverified).
+
+---
+
+## 6. Dated Closure Update — 21 December 2026 (`BHIV-SAM-GUP-AIML-02`, CI-Verified Locally)
+
+> Preserves all 19 December 2026 baseline sections above unchanged.
+
+- **Malformed Inputs (`MAL-001` – `MAL-010`): `9/10` → `10/10 PASS` (LOCAL / CI-RUNNABLE).**
+  - **`MAL-003` CLOSED:** `unified_tools_backend/analysis/news_intelligence_service.py` now validates that at least one of `title` or `source` (`source`/`source_url`/`url`) is non-empty after stripping; records missing both raise `ValueError("Invalid record: missing both 'title' and 'source' metadata")`. Legitimate records with either `title` or `source` continue to pass.
+  - Updated `ManualIntelligenceService` and `VisionIntelligenceService` to pass explicit `source` metadata into `NewsIntelligenceService.process()`, preserving existing callers without weakening validation.
+  - Regression tests: `unified_tools_backend/tests/intelligence_quality/test_ingestion_and_normalization.py` (`test_malformed_cases_all_pass`, `test_mal_003_rejects_missing_both_title_and_source`, `test_mal_003_preserves_records_with_title_or_source`, `test_mal_003_manual_and_vision_services_supply_source`).
+- **Conflicting Reports (`CON-001` – `CON-010`): `7/10` → `10/10 PASS` (LOCAL / CI-RUNNABLE).**
+  - **`CON-005` CLOSED (Location conflict):** Added `LOCATION_FIELDS = ['location', 'geo']` and `ConflictType.LOCATION_INCONSISTENCY` in `truth_intelligence/conflict_detector.py`, normalizing whitespace/casing and ignoring empty/`None` values so legitimate missing or formatting-only differences never trigger false conflicts.
+  - **`CON-007` CLOSED (Semantic prediction normalization):** Added `_normalize_term()` (normalizing spaces/hyphens/case to underscores) and added `("normal", "above_normal"): True` to `SEMANTIC_CONTRADICTION_PAIRS`. Handles `"above normal"`, `"above-normal"`, `"above_normal"`, `"below normal"` symmetrically without affecting corroborated `"normal"` vs `"normal"`.
+  - **`CON-008` CLOSED (Cross-event temporal conflict):** Added cross-event comparison specifically for `EVENT_DATE_FIELDS = ['event_date', 'event_time']` (comparing normalized calendar dates for `event_date` and UTC-normalized datetimes for `event_time`). Does **not** compare `published_at`/`created_at`/`timestamp` across distinct events, preserving legitimate multi-source publication times. Also fixed pre-existing self-conflict bug in same-`event_id` checks by keying on `(event_id, field)` instead of `event_id` alone.
+  - Regression tests: `unified_tools_backend/tests/intelligence_quality/test_conflict_detection.py`.
+- **Verification note:** `DUP-001`–`DUP-010` remains `6/10` raw trimmed SHA-256 and `9/10` with `normalize_dedup_key()` (`DUP-003` intentionally preserves RFC 3986 case-sensitive URL paths). All offline assertions run via `python -m pytest tests/intelligence_quality/ -v` (from `unified_tools_backend/`).

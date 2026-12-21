@@ -31,3 +31,16 @@ Never present `/api/v1/telemetry` or `/api/v1/live-feed` as live-verified until 
 - **`GET /api/v1/live-feed` & `GET http://localhost:3000/feed`:** **Verified live locally (`200 OK`)**; `DEF-SEC-01` patch is active in `main.py` (`_load_public_output_store_items` fails closed on `GUP-`, top-level `boundary`/`route`, and `is_public_retrieval_blocked()`).
 - **Next.js `/api/scraped-news` (Prisma):** **Blocked locally (`500`)** because `DATABASE_URL` and `DIRECT_URL` are unset — read-only `/feed` works via FastAPI `/api/v1/live-feed`, while `DELETE` in `app/feed/page.tsx:171` hits Prisma.
 - **Still unverified / demo:** Client-side fallbacks in `app/live/page.tsx` (`timestamp`, feedback counters), live `/api/ingest` upload E2E, `app/analyze` body retention, STT/TTV routes, and remote production Pravesh / `*.blackholeinfiverse.com`.
+
+---
+
+## Phase 4A — Joint Dashboard/UI Parity Coordination Matrix (21 December 2026, `BHIV-SAM-GUP-AIML-02`)
+
+> **Co-Owner:** Kanishk Singh (Platform/UI) with Tanishka (Intelligence & Validation). Do **not** mark rendered UI parity complete until side-by-side browser captures against live API responses are recorded.
+
+| Route | Expected Backend API | API Response (Verified Basis) | Rendered UI Value | Match / Mismatch | Evidence | Environment / Status | Remaining Blocker / Next Action |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/dashboard` | `GET /api/v1/telemetry` | `200 OK` (21 Dec local run with `admin@blackholeinfiverse.com` cookie) | **PENDING** side-by-side screenshot | **PENDING** | 21 Dec API check in `FINAL_HANDOVER_REPORT.md` §9 | **LOCAL** (API only; UI parity **BLOCKED** pending Kanishk capture) | Capture live `/dashboard` DOM metrics side-by-side with JSON payload; confirm `Stored Intelligence Traces` boundary scoping |
+| `/feed` | `GET /api/v1/live-feed` | `200 OK` (21 Dec local run; `DEF-SEC-01` fail-closed active) | HTTP `200` (read-only path confirmed 21 Dec); Prisma `DELETE` hits `500` | **PARTIAL** (read path OK; `DELETE` blocked) | 21 Dec local run + `test_guptachar_boundary.py` | **LOCAL** (`DATABASE_URL`/`DIRECT_URL` unset for Prisma) | Provision Postgres `DATABASE_URL`/`DIRECT_URL` and capture rendered feed card parity with Kanishk |
+| `/live` | `GET /api/v1/live-feed` | `200 OK` (same endpoint as `/feed`) | **PENDING**; client synthesizes missing `timestamp` & `{likes:0, skips:0, flags:0}` | **MISMATCH** (client fallback/demo fields) | Code trace: `app/live/page.tsx:23,30` | **BLOCKED** (needs Kanishk UI parity run) | Remove/label synthetic fallbacks and capture side-by-side rendered vs API response |
+| `/stt` | `/api/v1/stt/*` | Proxy unit-tested via `tests/test_stt_proxy.py` (no live STT backend running locally) | **UNVERIFIED** | **PENDING** | Code / unit tests only (no live STT response) | **BLOCKED** (live STT service unprovisioned locally) | Coordinate staging STT endpoint with Kanishk/Ishan and capture live API + rendered UI transcript parity |

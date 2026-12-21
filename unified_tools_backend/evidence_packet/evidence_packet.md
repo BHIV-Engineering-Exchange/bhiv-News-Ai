@@ -215,3 +215,16 @@ The latest SVACS audit distinguishes producer-side contract validation from veri
 **Status:** Producer-side mapping and contract validation passed local tests. Direct SVACS submission and downstream acknowledgement remain unverified. The satellite production feed adapter remains `PENDING_CONTRACT`.
 
 This finding requires SVACS integration-owner review and closure evidence. It does not invalidate the local contract-validation results.
+
+---
+
+## 21 December 2026 — BHIV-SAM-GUP-AIML-02 Intelligence & Validation Closure Addendum
+
+> Links final AIML-02 local validation evidence without creating duplicate evidence registries.
+
+- **Handover & Sign-Off Table:** `docs/intelligence_validation/FINAL_HANDOVER_REPORT.md` (§10)
+- **Evaluation Report & Raw JSON:** `docs/intelligence_validation/MODEL_EVALUATION_REPORT.md`, `docs/intelligence_validation/evaluation_results.json`
+- **CI-Runnable Test Suite:** `unified_tools_backend/tests/intelligence_quality/` (`40 passed, 0 failed`, `python -m pytest tests/intelligence_quality/ -v`)
+- **Defect Closure Records:** `docs/intelligence_validation/03_DATA_QUALITY_REPORT.md` (`MAL-003`, `CON-005/007/008`), `06_ENTITY_EVENT_EXTRACTION_REPORT.md` (date-backfill removal + `entity_extractor.py:121` year-drop fix), `09_MULTIMODAL_INTELLIGENCE_VALIDATION.md` (`DEF-ING-05`)
+- **Joint Coordination Status:** `08_DASHBOARD_DATA_TRUTH_MATRIX.md` (Phase 4A Kanishk — `BLOCKED / PENDING`), `09_MULTIMODAL_INTELLIGENCE_VALIDATION.md` (Phase 4B Ishan — `BLOCKED / PENDING`), `10_INTELLIGENCE_INTEGRATION_TRACE.md` (Phase 4C Ganesh — `BLOCKED / PENDING`).
+- **Verification Scope:** **`LOCAL`** (`250 passed, 0 failed, 1 skipped` across `tests/intelligence_quality/`, 26-file backend regression suite, `intelligence_query/test_query_contract.py`, and `test_truth_intelligence.py`; **not** `CI-VERIFIED`, `STAGING-VERIFIED`, or `LIVE-VERIFIED` yet). Commit/push remains **UNCOMMITTED**.

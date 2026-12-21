@@ -17,3 +17,17 @@
 
 - **9 PASS, 1 BLOCKED (`MM-010` Image — `VISION_RUNTIME_URL` unconfigured), 0 FAIL.**
 - Note: `SatelliteIntelligenceService` docstring explicitly states it does **not** perform image processing, object/vessel detection, maritime reasoning, or sensor fusion.
+
+---
+
+## Dated Update — 21 December 2026 (`BHIV-SAM-GUP-AIML-02` — `DEF-ING-05` & Phase 4B Coordination)
+
+- **`DEF-ING-05` (Bounded PDF Extraction) — VERIFIED LOCAL / CI-RUNNABLE:**
+  - `DocumentPdfAdapter.extract()` (fixed in `8d640bc`, hardened in AIML-02 so inter-page `"\n"` is written before subsequent non-empty pages, matching `extract_from_path()`).
+  - `DocumentPdfAdapter.extract_from_path()` (fixed in `942c917`) streams via `BoundedText()` from filesystem path.
+  - Regression suite: `unified_tools_backend/tests/intelligence_quality/test_pdf_bounded_extraction.py` verifies real `pypdf`-generated multi-page PDFs, corrupt/empty rejections, incremental early abort on oversized PDFs (`DocumentLimitExceeded` on page 2 without reading page 3), and exact `1 MiB` (`MAX_DOCUMENT_BYTES`) boundary success in both `extract()` and `extract_from_path()`.
+- **Phase 4B Coordination (Ishan Shirode — Security/Contracts) — PENDING / BLOCKED:**
+  - Live multimodal/STT testing: **BLOCKED** (live STT/Vision services unprovisioned locally).
+  - `VISION_RUNTIME_URL` on a non-`8080` port (avoiding `blackhole_auth` collision): **PENDING** staging/local concurrent run.
+  - Option B (`BHIV_AUTH_STRICT=true`) live staging verification: **PENDING** (local unit test `test_unified_workflow_respects_option_a_guest_and_option_b_strict` passed; live staging check pending).
+  - `> 1 MiB` HTTP negative test against live staging & restricted-data leakage checks in staging: **PENDING** (unit/adapter tests pass locally; live staging run pending Ishan coordination).

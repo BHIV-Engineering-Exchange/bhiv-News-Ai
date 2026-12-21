@@ -50,3 +50,19 @@
 | `blackhole_auth` (local HS256 SSO: `:8080` API / `:5173` launcher) | **VERIFIED LOCAL (21 Dec 2026)** | `6/6` unit tests + `25/25` live E2E checks (`admin@blackholeinfiverse.com`, guest mode, cookie/Bearer, Guptachar clearance, app ACL, logout). **Remote Pravesh (`*.blackholeinfiverse.com`) & RS256 issuer verification remain BLOCKED.** |
 | Vision Runtime (`VISION_RUNTIME_URL`) | **BLOCKED (port `8080` collision)** | Default `http://127.0.0.1:8080` conflicts with local `blackhole_auth` on `:8080`; assign an alternate port to run concurrently. |
 | Next.js Prisma (`/api/scraped-news`) | **BLOCKED locally** | `DATABASE_URL` / `DIRECT_URL` unset (`500` on Prisma queries; read-only `/feed` still returns `200` via FastAPI `/api/v1/live-feed`). |
+
+---
+
+## 6. Dated Update — 21 December 2026 (`BHIV-SAM-GUP-AIML-02` — Trace #1 Update & Phase 4C Coordination)
+
+- **Trace #1 (`PUB-001`) update (LOCAL):** `NewsIntelligenceService.process()` now validates metadata (`MAL-003`), omits `Published:` from NER text, stops `publication_date` backfill into `validated_entities["dates"]`, and preserves `metadata={"source": ..., "publication_date": ...}` separately. With `entity_extractor.py:121` scoped to `entity.label_ != "DATE"`, `"December 12, 2026"` is extracted directly from article content (`TP=1, FP=0, FN=0`, Date `F1=1.0000`).
+- **Phase 4C — End-to-End Integration Traces & Concurrent Load (Ganesh Vishwakarma) — BLOCKED:**
+
+| Dependency / Activity | Status | Owner | Date | Missing Dependency | Required Next Action |
+| --- | --- | --- | --- | --- | --- |
+| Live `TANTRA` trace capture | **BLOCKED** | Ganesh Vishwakarma + TANTRA Owner | 2026-12-21 | Outbound connector & endpoint/credentials not provisioned | Provision endpoint & contract token; capture real trace IDs and verify NLP/entity/search consistency |
+| Live `Bucket` trace capture | **BLOCKED** | Ganesh Vishwakarma + Bucket Owner | 2026-12-21 | `BUCKET_URL` unconfigured locally + stale `parent_hash` retry open | Connect live `BUCKET_URL`, verify append-only trace propagation & retry fix |
+| Live `InsightFlow` trace capture | **BLOCKED** | Ganesh Vishwakarma + InsightFlow Owner | 2026-12-21 | Outbound connector & endpoint/credentials not provisioned | Provision endpoint & auth token; capture real end-to-end trace IDs |
+| Concurrent load ramp (`100 → 500 → 1,000+`) | **BLOCKED** | Ganesh Vishwakarma + Team | 2026-12-21 | Provisioned staging environment & target SLO harness | Execute 100 → 500 → 1,000+ concurrent requests against staging; record p50/p95/p99, error rates, and consistency metrics |
+
+*No live trace IDs, staging checks, or concurrent-load results were fabricated or simulated.*

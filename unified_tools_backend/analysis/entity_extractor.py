@@ -118,7 +118,7 @@ class EntityExtractor:
             if len(value) <= 3 and value.isupper():
                 continue
 
-            if re.search(r"\d{3,}",value):
+            if entity.label_ != "DATE" and re.search(r"\d{3,}", value):
                 continue
  
             if len(value.split()) > 6:
@@ -267,8 +267,6 @@ class EntityExtractor:
             r"\b[A-Za-z]+\s+\d{4}\b",
             r"\b[A-Za-z]{3,9}\s+\d{1,2},\s+\d{4}\b",
             r"\b\d{1,2}\s+[A-Za-z]{3,9}\b",
-            r"\bPublished\s*[:\-]?\s*.*",
-            r"\bUpdated\s*[:\-]?\s*.*"
         ]
         for pattern in patterns:
             if re.search(pattern, value):
