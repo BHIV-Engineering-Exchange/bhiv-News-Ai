@@ -350,10 +350,10 @@ def _record_bridge_evidence(result: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def create_quantum_bridge_router() -> APIRouter:
+def create_quantum_bridge_router(dependencies: Optional[List[Any]] = None) -> APIRouter:
     router = APIRouter(tags=["Quantum Bridge"])
 
-    @router.post("/api/v1/intelligence/quantum-bridge")
+    @router.post("/api/v1/intelligence/quantum-bridge", dependencies=dependencies or [])
     async def run_quantum_bridge(req: QuantumBridgeRequest):
         status_code, body = execute_quantum_bridge(req)
         if status_code != 200:

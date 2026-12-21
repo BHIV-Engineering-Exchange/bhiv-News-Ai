@@ -14,6 +14,8 @@ class TextAdapter:
         try:
             # Safe encoding handling
             text = file_content.decode('utf-8')
+            if not text.strip():
+                raise ValueError("Empty TXT content")
             
             return {
                 "format": "txt",

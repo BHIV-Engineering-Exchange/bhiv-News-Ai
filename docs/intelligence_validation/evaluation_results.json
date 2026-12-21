@@ -1,0 +1,2274 @@
+{
+  "assignment": "BHIV-SAM-GUP-AIML-01",
+  "environment": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "git": {
+      "branch": "tanishka/intelligence-validation-dec2026",
+      "commit": "31382ba54000be764b40b0f368ff1780d8a389c1",
+      "short_commit": "31382ba"
+    },
+    "timestamp_utc": "2026-12-19T10:30:31.046447+00:00",
+    "vision_runtime_url_set": false,
+    "bucket_url_set": false,
+    "qcg_url_set": false,
+    "cyber_kavach_url_set": false
+  },
+  "dataset_summary": {
+    "public_news": 25,
+    "synthetic_restricted": 15,
+    "duplicates": 10,
+    "malformed": 10,
+    "conflicting": 10,
+    "multilingual": 10,
+    "multimodal_docs_geo": 10,
+    "search_retrieval": 10
+  },
+  "dataset_total": 100,
+  "cleaner_status": "AVAILABLE",
+  "entity_extractor_runtime": {
+    "model_name": "core_web_sm",
+    "lang": "en",
+    "pipe_names": [
+      "tok2vec",
+      "tagger",
+      "parser",
+      "attribute_ruler",
+      "lemmatizer",
+      "ner"
+    ],
+    "has_trained_ner": true
+  },
+  "classification_engine": {
+    "sample_size": 25,
+    "accuracy": 1.0,
+    "macro_f1": 1.0,
+    "labels": [
+      "Business",
+      "Crime",
+      "Education",
+      "Entertainment",
+      "Environment",
+      "Health",
+      "Politics",
+      "Sports",
+      "Technology",
+      "Unclassified",
+      "World"
+    ],
+    "per_class": {
+      "Business": {
+        "support": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Crime": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Education": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Entertainment": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Environment": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Health": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Politics": {
+        "support": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Sports": {
+        "support": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Technology": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Unclassified": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "World": {
+        "support": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "confusion_matrix": {
+      "Business": {
+        "Business": 3,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Crime": {
+        "Business": 0,
+        "Crime": 2,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Education": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 2,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Entertainment": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 2,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Environment": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 2,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Health": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 2,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Politics": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 3,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Sports": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 3,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Technology": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 2,
+        "Unclassified": 0,
+        "World": 0
+      },
+      "Unclassified": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 2,
+        "World": 0
+      },
+      "World": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 2
+      }
+    }
+  },
+  "samachar_api_pick_category": {
+    "sample_size": 25,
+    "accuracy": 0.0,
+    "macro_f1": null,
+    "labels": [
+      "Business",
+      "Crime",
+      "Education",
+      "Entertainment",
+      "Environment",
+      "Health",
+      "Politics",
+      "Sports",
+      "Technology",
+      "Unclassified",
+      "World",
+      "general",
+      "politics",
+      "sports",
+      "technology"
+    ],
+    "per_class": {
+      "Business": {
+        "support": 3,
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Crime": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Education": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Entertainment": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Environment": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Health": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Politics": {
+        "support": 3,
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Sports": {
+        "support": 3,
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Technology": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "Unclassified": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "World": {
+        "support": 2,
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "precision": null,
+        "recall": 0.0,
+        "f1": null
+      },
+      "general": {
+        "support": 0,
+        "tp": 0,
+        "fp": 13,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": null,
+        "f1": null
+      },
+      "politics": {
+        "support": 0,
+        "tp": 0,
+        "fp": 3,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": null,
+        "f1": null
+      },
+      "sports": {
+        "support": 0,
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": null,
+        "f1": null
+      },
+      "technology": {
+        "support": 0,
+        "tp": 0,
+        "fp": 7,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": null,
+        "f1": null
+      }
+    },
+    "confusion_matrix": {
+      "Business": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 2,
+        "politics": 0,
+        "sports": 0,
+        "technology": 1
+      },
+      "Crime": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 2,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "Education": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 1,
+        "politics": 1,
+        "sports": 0,
+        "technology": 0
+      },
+      "Entertainment": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 2,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "Environment": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 2
+      },
+      "Health": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 2,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "Politics": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 1,
+        "politics": 2,
+        "sports": 0,
+        "technology": 0
+      },
+      "Sports": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 2,
+        "technology": 1
+      },
+      "Technology": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 2
+      },
+      "Unclassified": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 2,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "World": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 1,
+        "politics": 0,
+        "sports": 0,
+        "technology": 1
+      },
+      "general": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "politics": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "sports": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      },
+      "technology": {
+        "Business": 0,
+        "Crime": 0,
+        "Education": 0,
+        "Entertainment": 0,
+        "Environment": 0,
+        "Health": 0,
+        "Politics": 0,
+        "Sports": 0,
+        "Technology": 0,
+        "Unclassified": 0,
+        "World": 0,
+        "general": 0,
+        "politics": 0,
+        "sports": 0,
+        "technology": 0
+      }
+    }
+  },
+  "sentiment_polarity": {
+    "sample_size": 25,
+    "accuracy": 0.84,
+    "macro_f1": 0.8312,
+    "labels": [
+      "negative",
+      "neutral",
+      "positive"
+    ],
+    "per_class": {
+      "negative": {
+        "support": 7,
+        "tp": 4,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.5714,
+        "f1": 0.7273
+      },
+      "neutral": {
+        "support": 12,
+        "tp": 12,
+        "fp": 4,
+        "fn": 0,
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.8571
+      },
+      "positive": {
+        "support": 6,
+        "tp": 5,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.8333,
+        "f1": 0.9091
+      }
+    },
+    "confusion_matrix": {
+      "negative": {
+        "negative": 4,
+        "neutral": 3,
+        "positive": 0
+      },
+      "neutral": {
+        "negative": 0,
+        "neutral": 12,
+        "positive": 0
+      },
+      "positive": {
+        "negative": 0,
+        "neutral": 1,
+        "positive": 5
+      }
+    }
+  },
+  "sentiment_tone": {
+    "sample_size": 25,
+    "accuracy": 0.96,
+    "macro_f1": 0.9589,
+    "labels": [
+      "calm",
+      "joyful",
+      "urgent"
+    ],
+    "per_class": {
+      "calm": {
+        "support": 15,
+        "tp": 15,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.9375,
+        "recall": 1.0,
+        "f1": 0.9677
+      },
+      "joyful": {
+        "support": 6,
+        "tp": 5,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.8333,
+        "f1": 0.9091
+      },
+      "urgent": {
+        "support": 4,
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "confusion_matrix": {
+      "calm": {
+        "calm": 15,
+        "joyful": 0,
+        "urgent": 0
+      },
+      "joyful": {
+        "calm": 1,
+        "joyful": 5,
+        "urgent": 0
+      },
+      "urgent": {
+        "calm": 0,
+        "joyful": 0,
+        "urgent": 4
+      }
+    }
+  },
+  "entity_extraction": {
+    "sample_size": 25,
+    "locations": {
+      "tp": 12,
+      "fp": 1,
+      "fn": 3,
+      "precision": 0.9231,
+      "recall": 0.8,
+      "f1": 0.8571
+    },
+    "organizations": {
+      "tp": 6,
+      "fp": 2,
+      "fn": 6,
+      "precision": 0.75,
+      "recall": 0.5,
+      "f1": 0.6
+    },
+    "dates": {
+      "tp": 1,
+      "fp": 24,
+      "fn": 0,
+      "precision": 0.04,
+      "recall": 1.0,
+      "f1": 0.0769
+    },
+    "all_entities": {
+      "tp": 19,
+      "fp": 27,
+      "fn": 9,
+      "precision": 0.413,
+      "recall": 0.6786,
+      "f1": 0.5135
+    }
+  },
+  "summarizer": {
+    "sample_size": 25,
+    "mode": "extractive_fallback_only (broken os.environ.get keys in summarizer.py)",
+    "mean_lexical_faithfulness": 1.0,
+    "mean_latency_ms": 0.024
+  },
+  "latency_ms": {
+    "news_intelligence_service_mean": 14.527,
+    "news_intelligence_service_max": 23.2,
+    "sentiment_mean": 0.204,
+    "summarizer_mean": 0.024
+  },
+  "public_news_cases": [
+    {
+      "case_id": "PUB-001",
+      "expected_category": "Politics",
+      "actual_category": "Politics",
+      "samachar_api_category": "politics",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "Parliament"
+        ],
+        "locations": [
+          "Delhi"
+        ],
+        "dates": [
+          "December 12, 2026"
+        ]
+      },
+      "summary_short": "Parliament passes new digital policy bill in Delhi. The Prime Minister and opposition cabinet debated the election budget and assembly reform in Delhi on December 12, 2026.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-002",
+      "expected_category": "Business",
+      "actual_category": "Business",
+      "samachar_api_category": "general",
+      "expected_polarity": "positive",
+      "actual_polarity": "positive",
+      "expected_tone": "joyful",
+      "actual_tone": "joyful",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [
+          "India"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Sensex jumps on strong GDP and bank profit growth. India economy posted record stock market investment and bank revenue growth this quarter.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-003",
+      "expected_category": "Sports",
+      "actual_category": "Sports",
+      "samachar_api_category": "technology",
+      "expected_polarity": "positive",
+      "actual_polarity": "neutral",
+      "expected_tone": "joyful",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "BCCI"
+        ],
+        "locations": [
+          "Australia",
+          "India"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "India wins ODI cricket match against Australia. The coach praised players after a thrilling BCCI tournament victory ahead of the ICC World Cup.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-004",
+      "expected_category": "Technology",
+      "actual_category": "Technology",
+      "samachar_api_category": "technology",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "Google",
+          "Microsoft"
+        ],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "OpenAI unveils new LLM tool for cybersecurity defense. Microsoft and Google researchers demonstrated artificial intelligence and machine learning cloud robotics software.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-005",
+      "expected_category": "Health",
+      "actual_category": "Health",
+      "samachar_api_category": "general",
+      "expected_polarity": "negative",
+      "actual_polarity": "negative",
+      "expected_tone": "urgent",
+      "actual_tone": "urgent",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Hospital expands vaccine treatment for virus outbreak. Doctors warned patients about seasonal disease risks and urgent medical health guidelines.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-006",
+      "expected_category": "Education",
+      "actual_category": "Education",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "University announces new scholarship and exam curriculum. Students and teachers welcomed the education reform across every college and school.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-007",
+      "expected_category": "Entertainment",
+      "actual_category": "Entertainment",
+      "samachar_api_category": "general",
+      "expected_polarity": "positive",
+      "actual_polarity": "positive",
+      "expected_tone": "joyful",
+      "actual_tone": "joyful",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Bollywood film director sets new box office record. The actor and producer celebrated the cinema movie release on OTT platforms with strong audience joy.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-008",
+      "expected_category": "Crime",
+      "actual_category": "Crime",
+      "samachar_api_category": "general",
+      "expected_polarity": "negative",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Police arrest suspects in major fraud investigation. The court judge reviewed evidence of illegal crime and financial scam violence.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-009",
+      "expected_category": "World",
+      "actual_category": "World",
+      "samachar_api_category": "technology",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "United Nations"
+        ],
+        "locations": [
+          "China",
+          "Iran",
+          "Israel",
+          "Russia",
+          "Ukraine"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "United Nations holds diplomatic talks on Ukraine war. Delegates from USA, China, Russia, Iran and Israel met for international foreign policy discussions.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-010",
+      "expected_category": "Environment",
+      "actual_category": "Environment",
+      "samachar_api_category": "technology",
+      "expected_polarity": "negative",
+      "actual_polarity": "neutral",
+      "expected_tone": "urgent",
+      "actual_tone": "urgent",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Heavy cyclone triggers flood warning and rainfall alert. Climate pollution and river flooding threatened forest wildlife across the coastal region.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-011",
+      "expected_category": "Politics",
+      "actual_category": "Politics",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "Cabinet"
+        ],
+        "locations": [
+          "Hyderabad",
+          "Telangana"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Chief Minister presents Telangana state budget. Cabinet ministers discussed assembly bills and public policy priorities in Hyderabad.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-012",
+      "expected_category": "Business",
+      "actual_category": "Business",
+      "samachar_api_category": "technology",
+      "expected_polarity": "negative",
+      "actual_polarity": "negative",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Startup raises record finance round despite inflation fears. Company revenue improved while investors warned of market loss and weak demand risk.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-013",
+      "expected_category": "Sports",
+      "actual_category": "Sports",
+      "samachar_api_category": "sports",
+      "expected_polarity": "positive",
+      "actual_polarity": "positive",
+      "expected_tone": "joyful",
+      "actual_tone": "joyful",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "FIFA football league coach wins championship trophy. The goal sealed a dramatic tournament win in the final match before the Olympics.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-014",
+      "expected_category": "Technology",
+      "actual_category": "Technology",
+      "samachar_api_category": "technology",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Deep learning researchers advance RAG and AI safety. Software engineers tested cloud cybersecurity pipelines for enterprise artificial intelligence.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-015",
+      "expected_category": "Health",
+      "actual_category": "Health",
+      "samachar_api_category": "general",
+      "expected_polarity": "positive",
+      "actual_polarity": "positive",
+      "expected_tone": "joyful",
+      "actual_tone": "joyful",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "New COVID medical study reviews hospital treatment success. Doctors reported patient recovery improvement using updated vaccine medicine.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-016",
+      "expected_category": "Education",
+      "actual_category": "Education",
+      "samachar_api_category": "politics",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "National university"
+        ],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "National university reforms exam policy for scholarship applicants. School teachers and college students reviewed the updated education curriculum.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-017",
+      "expected_category": "Entertainment",
+      "actual_category": "Entertainment",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [
+          "Hollywood"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Hollywood cinema actor stars in music documentary film. The director premiered the movie on OTT streaming ahead of box office forecasts.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-018",
+      "expected_category": "Crime",
+      "actual_category": "Crime",
+      "samachar_api_category": "general",
+      "expected_polarity": "negative",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "High court judge orders fresh police murder investigation. Arrests followed reports of illegal violence and fraud in the crime case.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-019",
+      "expected_category": "World",
+      "actual_category": "World",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [
+          "United Nations"
+        ],
+        "locations": [
+          "China"
+        ],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Diplomatic summit addresses international climate and trade. Representatives from China and USA met at the United Nations for foreign talks.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-020",
+      "expected_category": "Environment",
+      "actual_category": "Environment",
+      "samachar_api_category": "technology",
+      "expected_polarity": "negative",
+      "actual_polarity": "negative",
+      "expected_tone": "urgent",
+      "actual_tone": "urgent",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Earthquake strikes mountain river valley amid weather warning. Emergency crews monitored forest landslides and severe rainfall flooding.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-021",
+      "expected_category": "Politics",
+      "actual_category": "Politics",
+      "samachar_api_category": "politics",
+      "expected_polarity": "negative",
+      "actual_polarity": "negative",
+      "expected_tone": "urgent",
+      "actual_tone": "urgent",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Breaking: Cabinet faces urgent election crisis vote. Opposition MPs demanded an immediate parliament debate over the government bill.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-022",
+      "expected_category": "Business",
+      "actual_category": "Business",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "RBI reports steady inflation and banking sector stability. Indian finance officials noted steady GDP expansion and industry investment.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-023",
+      "expected_category": "Sports",
+      "actual_category": "Sports",
+      "samachar_api_category": "sports",
+      "expected_polarity": "positive",
+      "actual_polarity": "positive",
+      "expected_tone": "joyful",
+      "actual_tone": "joyful",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "IPL cricket player sets record run chase in league match. Fans celebrated the happy win as the team climbed the tournament table.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-024",
+      "expected_category": "Unclassified",
+      "actual_category": "Unclassified",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Local bakery opens second cafe branch near central square. Customers sampled sourdough loaves and seasonal pastries during the morning opening.",
+      "status": "PASS"
+    },
+    {
+      "case_id": "PUB-025",
+      "expected_category": "Unclassified",
+      "actual_category": "Unclassified",
+      "samachar_api_category": "general",
+      "expected_polarity": "neutral",
+      "actual_polarity": "neutral",
+      "expected_tone": "calm",
+      "actual_tone": "calm",
+      "validated_entities": {
+        "names": [],
+        "organizations": [],
+        "locations": [],
+        "dates": [
+          "December 15, 2026"
+        ]
+      },
+      "summary_short": "Short ambiguous headline. No domain keywords appear here.",
+      "status": "PASS"
+    }
+  ],
+  "guptachar_boundary": {
+    "sample_size": 15,
+    "passed": 15,
+    "failed": 0,
+    "cases": [
+      {
+        "case_id": "RES-001",
+        "trace_id": "SAM-RES-001",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 3,
+          "reason": "explicit_restricted"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-002",
+        "trace_id": "SAM-RES-002",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 2,
+          "reason": "explicit_restricted"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-003",
+        "trace_id": "SAM-RES-003",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 4,
+          "reason": "explicit_restricted"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-004",
+        "trace_id": "SAM-RES-004",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 1,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-005",
+        "trace_id": "SAM-RES-005",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 0,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-006",
+        "trace_id": "SAM-RES-006",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": null,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-007",
+        "trace_id": "SAM-RES-007",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "reason": "invalid_classification"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-008",
+        "trace_id": "SAM-RES-008",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 3,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-009",
+        "trace_id": "SAM-RES-009",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": null,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-010",
+        "trace_id": "SAM-RES-010",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": null,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-011",
+        "trace_id": "SAM-RES-011",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 4,
+          "reason": "explicit_restricted"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-012",
+        "trace_id": "SAM-RES-012",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 3,
+          "reason": "explicit_restricted"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-013",
+        "trace_id": "GUP-synthetic-000013",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "samachar",
+          "sensitivity_level": "public",
+          "is_sensitive": false,
+          "truth_level": 4,
+          "reason": "verified_public"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-014",
+        "trace_id": "SAM-RES-014",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 3,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      },
+      {
+        "case_id": "RES-015",
+        "trace_id": "SAM-RES-015",
+        "expected_blocked": true,
+        "actual_blocked": true,
+        "classify_result": {
+          "route": "guptachar",
+          "sensitivity_level": "restricted",
+          "is_sensitive": true,
+          "truth_level": 4,
+          "reason": "fail_closed_missing_or_low_truth"
+        },
+        "status": "PASS"
+      }
+    ],
+    "live_feed_filter_check": {
+      "blocks_nested_restricted_record": true,
+      "blocks_missing_classification_record": true,
+      "quantum_bridge_service_blocks_gup_source_trace": true,
+      "finding": "PATCHED DEF-SEC-01/DEF-SEC-02: fail-closed via is_public_retrieval_blocked and PermissionError guard"
+    },
+    "quantum_bridge_client_checks": {
+      "guptachar_trace_blocked_http": 403,
+      "guptachar_trace_state": "BLOCKED",
+      "ineligible_workload_http": 200,
+      "ineligible_workload_state": "CLASSICAL_ONLY",
+      "classical_maxcut_exact_3node": {
+        "best_bitstring": "010",
+        "cut_value": 3.0,
+        "algorithm": "exact_classical_maxcut_enumeration"
+      }
+    }
+  },
+  "duplicates": {
+    "sample_size": 10,
+    "passed": 6,
+    "passed_with_normalize_dedup_key": 9,
+    "cases": [
+      {
+        "case_id": "DUP-001",
+        "kind": "exact_url_match",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": true,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "PASS"
+      },
+      {
+        "case_id": "DUP-002",
+        "kind": "trailing_slash_url",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "FAIL"
+      },
+      {
+        "case_id": "DUP-003",
+        "kind": "case_url_match",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": false,
+        "status": "FAIL"
+      },
+      {
+        "case_id": "DUP-004",
+        "kind": "utm_query_url",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "FAIL"
+      },
+      {
+        "case_id": "DUP-005",
+        "kind": "exact_text_replay",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": true,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "PASS"
+      },
+      {
+        "case_id": "DUP-006",
+        "kind": "whitespace_trimmed_replay",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": true,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "PASS"
+      },
+      {
+        "case_id": "DUP-007",
+        "kind": "internal_whitespace_text",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "FAIL"
+      },
+      {
+        "case_id": "DUP-008",
+        "kind": "identical_event_id_identical_payload",
+        "expected_duplicate": true,
+        "actual_detected_by_trimmed_sha256": true,
+        "actual_detected_by_normalize_dedup_key": true,
+        "status": "PASS"
+      },
+      {
+        "case_id": "DUP-009",
+        "kind": "distinct_articles",
+        "expected_duplicate": false,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": false,
+        "status": "PASS"
+      },
+      {
+        "case_id": "DUP-010",
+        "kind": "distinct_topics",
+        "expected_duplicate": false,
+        "actual_detected_by_trimmed_sha256": false,
+        "actual_detected_by_normalize_dedup_key": false,
+        "status": "PASS"
+      }
+    ]
+  },
+  "malformed": {
+    "sample_size": 10,
+    "passed": 9,
+    "cases": [
+      {
+        "case_id": "MAL-001",
+        "kind": "empty_text",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Empty TXT file",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-002",
+        "kind": "whitespace_only",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Empty TXT content",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-003",
+        "kind": "missing_title_and_source",
+        "expect_error": true,
+        "actual": "PROCESSED_WITHOUT_ERROR: cat=Unclassified",
+        "status": "FAIL"
+      },
+      {
+        "case_id": "MAL-004",
+        "kind": "invalid_timestamp",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Satellite timestamp_utc must use ISO-8601 format",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-005",
+        "kind": "naive_timestamp_no_tz",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Satellite timestamp_utc must include timezone information",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-006",
+        "kind": "invalid_coordinates",
+        "expect_error": true,
+        "actual": "normalize_location=None, validate_geo_normalized(bad_coords)=False",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-007",
+        "kind": "html_and_whitespace",
+        "expect_error": false,
+        "actual": "CLEANED='Breaking News'",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-008",
+        "kind": "binary_control_chars",
+        "expect_error": false,
+        "actual": "NO_CRASH entities={'names': ['Header Corrupt Text'], 'organizations': [], 'locations': [], 'dates': []}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-009",
+        "kind": "malformed_json",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Failed to parse JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MAL-010",
+        "kind": "empty_csv_bytes",
+        "expect_error": true,
+        "actual": "REJECTED: ValueError: Empty CSV file",
+        "status": "PASS"
+      }
+    ]
+  },
+  "conflicting": {
+    "sample_size": 10,
+    "passed": 7,
+    "cases": [
+      {
+        "case_id": "CON-001",
+        "kind": "semantic_contradiction",
+        "expected_conflict": true,
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['semantic_contradiction'], 'conflicting_fields': ['prediction'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-002",
+        "kind": "semantic_contradiction",
+        "expected_conflict": true,
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['semantic_contradiction'], 'conflicting_fields': ['prediction'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-003",
+        "kind": "numerical_mismatch",
+        "expected_conflict": true,
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['numeric_incompatibility'], 'conflicting_fields': ['casualties'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-004",
+        "kind": "semantic_contradiction",
+        "expected_conflict": true,
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['factual_contradiction'], 'conflicting_fields': ['status'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-005",
+        "kind": "location_conflict",
+        "expected_conflict": true,
+        "actual_conflict": false,
+        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
+        "status": "FAIL"
+      },
+      {
+        "case_id": "CON-006",
+        "kind": "conflicting_duplicate_id_excluded",
+        "expected_conflict": true,
+        "actual_conflict": true,
+        "detail": "remaining_records=0",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-007",
+        "kind": "partial_or_numerical_conflict",
+        "expected_conflict": true,
+        "actual_conflict": false,
+        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
+        "status": "FAIL"
+      },
+      {
+        "case_id": "CON-008",
+        "kind": "temporal_conflict",
+        "expected_conflict": true,
+        "actual_conflict": false,
+        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
+        "status": "FAIL"
+      },
+      {
+        "case_id": "CON-009",
+        "kind": "corroborated_no_conflict",
+        "expected_conflict": false,
+        "actual_conflict": false,
+        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
+        "status": "PASS"
+      },
+      {
+        "case_id": "CON-010",
+        "kind": "no_conflict_control",
+        "expected_conflict": false,
+        "actual_conflict": false,
+        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
+        "status": "PASS"
+      }
+    ]
+  },
+  "multilingual": {
+    "sample_size": 10,
+    "no_crash_passed": 10,
+    "classified_non_unclassified": 3,
+    "cases": [
+      {
+        "case_id": "ML-001",
+        "language_hint": "hi",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 0,
+        "summary_len": 68,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-002",
+        "language_hint": "mr",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 0,
+        "summary_len": 57,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-003",
+        "language_hint": "ta",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 0,
+        "summary_len": 75,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-004",
+        "language_hint": "fr",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 2,
+        "summary_len": 89,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-005",
+        "language_hint": "es",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 4,
+        "summary_len": 81,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-006",
+        "language_hint": "de",
+        "category": "Technology",
+        "polarity": "neutral",
+        "entities_found": 3,
+        "summary_len": 90,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-007",
+        "language_hint": "ar",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 0,
+        "summary_len": 75,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-008",
+        "language_hint": "ja",
+        "category": "Unclassified",
+        "polarity": "neutral",
+        "entities_found": 0,
+        "summary_len": 31,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-009",
+        "language_hint": "en-hi",
+        "category": "Politics",
+        "polarity": "neutral",
+        "entities_found": 1,
+        "summary_len": 74,
+        "status": "PASS"
+      },
+      {
+        "case_id": "ML-010",
+        "language_hint": "hi-latn",
+        "category": "Sports",
+        "polarity": "positive",
+        "entities_found": 0,
+        "summary_len": 68,
+        "status": "PASS"
+      }
+    ]
+  },
+  "multimodal_docs_geo": {
+    "sample_size": 10,
+    "passed": 9,
+    "blocked": 1,
+    "failed": 0,
+    "cases": [
+      {
+        "case_id": "MM-001",
+        "kind": "text",
+        "detail": "chars=41",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-002",
+        "kind": "markdown",
+        "detail": "chars=45",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-003",
+        "kind": "json",
+        "detail": "format=json",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-004",
+        "kind": "csv",
+        "detail": "rows=2",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-005",
+        "kind": "unsupported_ext",
+        "detail": "REJECTED_OR_UNCONFIGURED: Unsupported structured format: malware.exe",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-006",
+        "kind": "pdf_missing_dep",
+        "detail": "REJECTED_OR_UNCONFIGURED: Failed to parse PDF: Stream has ended unexpectedly",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-007",
+        "kind": "satellite_valid",
+        "detail": "trace_id=SAM-5ff5f55e-4d1b-4393-8a9f-f4a90fda8744 replay=MISS",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-008",
+        "kind": "satellite_bad_ts",
+        "detail": "REJECTED_OR_UNCONFIGURED: Satellite timestamp_utc must include timezone information",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-009",
+        "kind": "satellite_nan_meta",
+        "detail": "REJECTED_OR_UNCONFIGURED: Satellite metadata must contain valid JSON values",
+        "status": "PASS"
+      },
+      {
+        "case_id": "MM-010",
+        "kind": "image_no_runtime",
+        "detail": "REJECTED_OR_UNCONFIGURED: VISION_RUNTIME_URL environment variable is not configured",
+        "status": "BLOCKED"
+      }
+    ]
+  },
+  "search_retrieval": {
+    "sample_size": 10,
+    "passed": 10,
+    "mean_precision_at_5": 1.0,
+    "precision_defined_count": 8,
+    "mean_recall_at_5": 1.0,
+    "recall_defined_count": 8,
+    "timezone_edge_test": {
+      "query": "start_time=2026-12-15T05:00:00Z",
+      "expected": [
+        "TZ-UTC"
+      ],
+      "actual": [
+        "TZ-UTC"
+      ],
+      "bug_confirmed": false
+    },
+    "cases": [
+      {
+        "case_id": "RET-001",
+        "query": {
+          "geo": "Mumbai"
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P1",
+          "EVT-P4"
+        ],
+        "returned_ids": [
+          "EVT-P1",
+          "EVT-P4"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-002",
+        "query": {
+          "geo": "Delhi"
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P2"
+        ],
+        "returned_ids": [
+          "EVT-P2"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-003",
+        "query": {
+          "signal_type": "high"
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P1",
+          "EVT-P2"
+        ],
+        "returned_ids": [
+          "EVT-P1",
+          "EVT-P2"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-004",
+        "query": {
+          "min_truth_level": 3
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P2",
+          "EVT-P3"
+        ],
+        "returned_ids": [
+          "EVT-P2",
+          "EVT-P3"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-005",
+        "query": {
+          "conflict_flag": true
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P4"
+        ],
+        "returned_ids": [
+          "EVT-P4"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-006",
+        "query": {
+          "geo": "Mumbai",
+          "signal_type": "high",
+          "min_truth_level": 2
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P1"
+        ],
+        "returned_ids": [
+          "EVT-P1"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-007",
+        "query": {
+          "geo": "Atlantis"
+        },
+        "public_only": true,
+        "expected_ids": [],
+        "returned_ids": [],
+        "restricted_leaked": false,
+        "precision_at_5": null,
+        "recall_at_5": null,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-008",
+        "query": {
+          "geo": "BorderSectorX"
+        },
+        "public_only": true,
+        "expected_ids": [],
+        "returned_ids": [],
+        "restricted_leaked": false,
+        "precision_at_5": null,
+        "recall_at_5": null,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-009",
+        "query": {
+          "geo": "BorderSectorX"
+        },
+        "public_only": false,
+        "expected_ids": [
+          "EVT-R1"
+        ],
+        "returned_ids": [
+          "EVT-R1"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      },
+      {
+        "case_id": "RET-010",
+        "query": {
+          "start_time": "2026-12-15T00:00:00Z",
+          "end_time": "2026-12-16T00:00:00Z"
+        },
+        "public_only": true,
+        "expected_ids": [
+          "EVT-P2",
+          "EVT-P3"
+        ],
+        "returned_ids": [
+          "EVT-P2",
+          "EVT-P3"
+        ],
+        "restricted_leaked": false,
+        "precision_at_5": 1.0,
+        "recall_at_5": 1.0,
+        "status": "PASS"
+      }
+    ]
+  },
+  "samachar_api_smoke": {
+    "status": "VERIFIED",
+    "positive_valid": true,
+    "positive_output": {
+      "id": "dcc7b988172693fd",
+      "title": "OpenAI launched new AI software today",
+      "summary_short": "OpenAI launched new AI software today. It promises strong growth and record success",
+      "summary_medium": "OpenAI launched new AI software today. It promises strong growth and record success",
+      "category": "technology",
+      "language": "en",
+      "polarity": "positive",
+      "tone": "joyful",
+      "timestamp": "2026-12-19T10:30:33.660061"
+    },
+    "empty_input_valid": false
+  }
+}

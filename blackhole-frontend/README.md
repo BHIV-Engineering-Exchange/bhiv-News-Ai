@@ -182,12 +182,18 @@ yarn install
 
 3. **Set up environment variables**
 ```bash
-cp .env.example .env.local
+cp env.local.example .env.local
 ```
 
 Edit `.env.local`:
 ```env
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_AUTH_API_URL=http://localhost:8080
+NEXT_PUBLIC_AUTH_LAUNCHER_URL=http://localhost:5173
+NEXT_PUBLIC_BHIV_APP_KEY=samachar
+NEXT_PUBLIC_BHIV_AUTH_STRICT=false
+BHIV_COOKIE_NAME=blackhole_token
+JWT_SECRET=<match-local-blackhole_auth-JWT_SECRET>
 ```
 
 4. **Run the development server**
@@ -725,19 +731,28 @@ graph LR
 
 ## 🔧 Environment Variables
 
-Create a `.env.local` file:
+Create a `.env.local` file (copy from `env.local.example`):
 
 ```env
-# API Configuration
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+# API Configuration (read by next.config.js rewrites)
+NEXT_PUBLIC_API_URL=http://localhost:8000
 
-# Security Configuration (SSPL-III Compliance)
-NEXT_PUBLIC_JWT_TOKEN=your_jwt_token_here
-NEXT_PUBLIC_HMAC_SECRET=your_hmac_secret_here
+# BHIV Auth (local blackhole_auth HS256 SSO / remote Pravesh in production)
+NEXT_PUBLIC_AUTH_API_URL=http://localhost:8080
+NEXT_PUBLIC_AUTH_LAUNCHER_URL=http://localhost:5173
+NEXT_PUBLIC_BHIV_APP_KEY=samachar
+NEXT_PUBLIC_BHIV_AUTH_STRICT=false
+BHIV_COOKIE_NAME=blackhole_token
+JWT_SECRET=<match-local-blackhole_auth-JWT_SECRET>
 
-# Backend Service URLs
-NEXT_PUBLIC_SANKALP_API_BASE=http://localhost:8000
+# Database Configuration (required only for Prisma routes like /api/scraped-news)
+# Read-only /feed uses FastAPI GET /api/v1/live-feed and works without Postgres.
+DATABASE_URL=postgresql://user:password@host/db?sslmode=require
+DIRECT_URL=postgresql://user:password@host/db?sslmode=require
+
+# Backend Service URLs (optional auxiliary services)
 NEXT_PUBLIC_NOOPUR_API_BASE=http://localhost:8001
+NEXT_PUBLIC_SANKALP_API_BASE=http://localhost:8001
 NEXT_PUBLIC_SEEYA_API_BASE=http://localhost:8002
 
 # Audio Configuration
@@ -752,22 +767,11 @@ NEXT_PUBLIC_SENTRY_DSN=your_sentry_dsn
 NEXT_PUBLIC_GA_TRACKING_ID=your_ga_id
 ```
 
-### Security Headers
+### Authentication Model (`blackhole_auth` / Pravesh)
 
-All API requests automatically include the following security headers:
+Current Samachar authentication uses the `HttpOnly` `blackhole_token` HS256 JWT cookie issued by `blackhole_auth` (`:8080` API, `:5173` launcher) with `credentials: "include"` (`lib/auth.tsx`, `lib/bhivFetch.ts`, `lib/bhivServerAuth.ts`). Legacy client-side `NEXT_PUBLIC_JWT_TOKEN` / `NEXT_PUBLIC_HMAC_SECRET` placeholders remain only in `env.local.example` for backward reference and are **not** used by the active BHIV Auth SSO flow.
 
-- **`Authorization`**: `Bearer <JWT_TOKEN>` - JWT authentication token
-- **`X-Client-Nonce`**: `{timestamp}-{uuid}` - Unique request identifier for anti-replay protection
-- **`X-Signature`**: `{hex}` - HMAC-SHA256 signature of request
-- **`X-Timestamp`**: `{unix_timestamp}` - Request timestamp
-
-**Signature Calculation:**
-```
-canonical_string = METHOD|URL|BODY|TIMESTAMP|NONCE
-signature = HMAC-SHA256(canonical_string, HMAC_SECRET)
-```
-
-**Note:** For production deployments, consider using server-side API routes to keep secrets secure. The current client-side implementation is suitable for development and testing but exposes secrets in the browser bundle.
+> **Local vs Production:** Local `blackhole_auth` uses email-only HS256 cookies on `localhost` (`secure: false`, no `Domain`). Remote production Pravesh (`https://pravesh.blackholeinfiverse.com` → `*.blackholeinfiverse.com`) requires `Secure` cross-subdomain cookies and remains separate from local dev.
 
 
 
@@ -1049,7 +1053,7 @@ For issues and questions:
 
 - [ ] Multi-language support
 - [ ] Advanced analytics dashboard
-- [ ] User authentication
+- [x] User authentication *(local `blackhole_auth` HS256 SSO verified 21 Dec 2026; remote production Pravesh / RS256 pending)*
 - [ ] Personalized recommendations
 - [ ] Mobile app (React Native)
 - [ ] Browser extension

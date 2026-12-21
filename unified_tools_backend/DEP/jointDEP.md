@@ -1,5 +1,7 @@
 # Daily Engineering Packet (DEP)
 
+> **Historical Port Layout Note (updated 21 Dec 2026):** This document records the earlier local Vision Runtime test layout (`127.0.0.1:8001` Samachar/Guptachar, `127.0.0.1:8080` Vision Runtime). In the current local `blackhole_auth` integration setup, **Samachar backend runs on `127.0.0.1:8000`**, **Samachar frontend on `localhost:3000`**, **`blackhole_auth` backend on `localhost:8080`**, and **`blackhole_auth` launcher on `localhost:5173`**. Because `blackhole_auth` uses `:8080`, Vision Runtime must be assigned an alternate local port when run concurrently.
+
 ---
 
 ## 1. Objective

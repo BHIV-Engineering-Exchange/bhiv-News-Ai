@@ -8239,6 +8239,16 @@ async def run_quantum_bridge(
             failed_step="QCG Hardware Availability Gate",
             source_type="quantum_bridge",
         )
+    except PermissionError as exc:
+        return _governed_error_response(
+            trace_id=request_trace_id,
+            status_code=403,
+            error_code="QUANTUM_BRIDGE_RESTRICTED_BLOCKED",
+            message=str(exc),
+            stage="quantum_boundary",
+            failed_step="Guptachar Export Guard",
+            source_type="quantum_bridge",
+        )
     except Exception as exc:
         logger.error(
             "Quantum Bridge failed request_id=%s trace_id=%s",
@@ -8263,8 +8273,39 @@ async def get_quantum_bridge_result(trace_id: str):
     Retrieve persisted Quantum Bridge result and QCG certificate by trace_id from OutputStore.
     """
     clean_trace_id = (trace_id or "").strip()
+    if clean_trace_id.upper().startswith("GUP-"):
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=404,
+            error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+            message="Restricted record is not accessible via public Quantum Bridge retrieval",
+            stage="quantum_retrieval",
+            failed_step="Guptachar Boundary Check",
+            source_type="quantum_bridge",
+        )
     try:
         result, manifest = OutputStore().read_by_trace_id(clean_trace_id)
+        if isinstance(result, dict) and (
+            result.get("boundary") == "guptachar"
+            or result.get("route") == "guptachar"
+            or (
+                isinstance(result.get("classification"), dict)
+                and (
+                    result["classification"].get("route") == "guptachar"
+                    or result["classification"].get("sensitivity_level") == "restricted"
+                    or result["classification"].get("is_sensitive") is True
+                )
+            )
+        ):
+            return _governed_error_response(
+                trace_id=clean_trace_id,
+                status_code=404,
+                error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+                message="Restricted record is not accessible via public Quantum Bridge retrieval",
+                stage="quantum_retrieval",
+                failed_step="Guptachar Boundary Check",
+                source_type="quantum_bridge",
+            )
         return {
             "status": "success",
             "trace_id": clean_trace_id,
@@ -8315,8 +8356,14 @@ def _load_public_output_store_items(limit: int = 25) -> List[Dict[str, Any]]:
             continue
         if not isinstance(record, dict):
             continue
-        # Never expose sensitive/Guptachar items via Samachar public live feed.
-        if record.get("boundary") == "guptachar" or record.get("route") == "guptachar":
+        # Never expose sensitive/Guptachar or unclassified items via Samachar public live feed.
+        trace_id = str(record.get("trace_id") or trace_dir.name)
+        if (
+            trace_id.upper().startswith("GUP-")
+            or record.get("boundary") == "guptachar"
+            or record.get("route") == "guptachar"
+            or is_public_retrieval_blocked(record, trace_id)
+        ):
             continue
         entries.append(record)
         if len(entries) >= limit:
@@ -8638,7 +8685,7 @@ from runtime.guptachar_boundary import (
 from runtime.quantum_bridge_client import create_quantum_bridge_router
 
 app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
-app.include_router(create_quantum_bridge_router())
+app.include_router(create_quantum_bridge_router(dependencies=[Depends(require_real_user)]))
 
 
 if __name__ == "__main__":

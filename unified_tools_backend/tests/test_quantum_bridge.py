@@ -2,9 +2,11 @@
 test_quantum_bridge.py — Quantum Bridge v1 Contract, Fallback, Boundary & Error Tests
 """
 
+from datetime import datetime, timedelta, timezone
 import sys
 from pathlib import Path
 
+import jwt
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -13,8 +15,25 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from auth.bhiv_auth import get_jwt_secret
 from main import app
 from runtime.output_store import OutputStore
+
+
+def _auth_headers() -> dict:
+    token = jwt.encode(
+        {
+            "user_id": "usr_qb_test",
+            "email": "analyst@blackholeinfiverse.com",
+            "isGuest": False,
+            "allowedApps": ["samachar"],
+            "lifecycle_status": "ACTIVE",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        },
+        get_jwt_secret(),
+        algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -34,6 +53,19 @@ def _store_public_record(trace_id):
     )
 
 
+def test_quantum_bridge_requires_authentication(client: TestClient):
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-UNAUTH-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 2,
+            "edges": [{"u": 0, "v": 1, "weight": 1.0}],
+        },
+    )
+    assert resp.status_code == 401
+
+
 def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
@@ -44,6 +76,7 @@ def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
             "edges": [{"u": 0, "v": 1, "weight": 1.0}],
             "classification": {"route": "guptachar", "is_sensitive": True},
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 403
     assert resp.json()["execution_state"] == "BLOCKED"
@@ -58,6 +91,7 @@ def test_quantum_bridge_unsupported_workload_remains_classical_only(client: Test
             "num_nodes": 3,
             "edges": [{"u": 0, "v": 1, "weight": 1.0}],
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -84,6 +118,7 @@ def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClie
             ],
             "allow_classical_fallback": True,
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -108,6 +143,7 @@ def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(clien
             "edges": [{"u": 0, "v": 1, "weight": 1.0}],
             "allow_classical_fallback": False,
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 503
     body = resp.json()
@@ -119,10 +155,14 @@ def test_quantum_bridge_requires_stored_public_classification(client: TestClient
         pytest.fail("Unverified intelligence must stay local")
 
     monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
-    response = client.post("/api/v1/intelligence/quantum-bridge", json={
-        "trace_id": "SAM-MISSING",
-        "num_nodes": 2,
-        "edges": [{"u": 0, "v": 1}],
-        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
-    })
+    response = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-MISSING",
+            "num_nodes": 2,
+            "edges": [{"u": 0, "v": 1}],
+            "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        },
+        headers=_auth_headers(),
+    )
     assert response.status_code == 403

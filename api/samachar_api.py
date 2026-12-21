@@ -39,9 +39,9 @@ def process_text(raw_text: str) -> dict:
     """
     sentences = [s.strip() for s in (raw_text or "").split(".") if s.strip()]
     title = sentences[0] if sentences else (raw_text or "")[:100]
-    summary_src = ". ".join(sentences[:2]) if sentences else raw_text
+    summary_src = ". ".join(sentences[:2]) if sentences else (raw_text or "")
 
-    text = title + ". " + summary_src
+    text = summary_src
     lang = detect_language(text)
     s_short = summarize_short(text)
     s_med = summarize_medium(text)

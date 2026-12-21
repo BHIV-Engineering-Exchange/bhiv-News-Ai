@@ -91,8 +91,17 @@ python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Access:
-- API root: `http://localhost:8001`
-- Swagger docs: `http://localhost:8001/docs`
+- API root: `http://localhost:8000`
+- Swagger docs: `http://localhost:8000/docs`
+
+### Local Authentication (`blackhole_auth` — Optional Sibling Repo)
+
+For authenticated local testing against the sibling `blackhole_auth` repository (cloned **outside** this repo):
+
+1. Auth backend (Express): `node src/server.js` in `blackhole_auth/backend` → `http://localhost:8080`
+2. Auth launcher (Vite): `npm run dev` in `blackhole_auth/frontend` → `http://localhost:5173`
+3. Set matching `JWT_SECRET`, `BHIV_APP_KEY=samachar`, `BHIV_COOKIE_NAME=blackhole_token`, and `BHIV_AUTH_STRICT=false` (or `true` for strict mode) in `unified_tools_backend/.env` and `blackhole-frontend/.env.local`. Set `NEXT_PUBLIC_API_URL=http://localhost:8000` so Next.js rewrites point locally instead of Render.
+4. Note: `blackhole_auth` defaults to port `8080`, which collides with the default `VISION_RUNTIME_URL=http://127.0.0.1:8080`; assign Vision Runtime a different port when running both simultaneously. Local HS256 `blackhole_auth` is separate from remote production Pravesh (`*.blackholeinfiverse.com`) / RS256 Guptachar auth.
 
 ### Frontend (Next.js)
 

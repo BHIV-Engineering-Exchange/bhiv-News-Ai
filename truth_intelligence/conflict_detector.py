@@ -21,8 +21,8 @@ class ConflictType(Enum):
 # Fields monitored for each conflict type
 FACTUAL_FIELDS = ['status', 'outcome', 'verified', 'result', 'decision']
 BOOLEAN_FIELDS = ['is_active', 'is_verified', 'is_complete', 'is_truthful', 'confirmed', 'denied']
-NUMERIC_FIELDS = ['amount', 'count', 'score', 'value', 'percentage', 'rate', 'population', 'price']
-TIMESTAMP_FIELDS = ['timestamp', 'date', 'published_at', 'created_at', 'event_time']
+NUMERIC_FIELDS = ['amount', 'count', 'score', 'value', 'percentage', 'rate', 'population', 'price', 'casualties']
+TIMESTAMP_FIELDS = ['timestamp', 'date', 'published_at', 'created_at', 'event_time', 'event_date']
 POLICY_FIELDS = ['policy', 'stance', 'position', 'recommendation', 'guideline']
 SEMANTIC_FIELDS = ['prediction', 'forecast', 'outlook', 'expectation']
 
@@ -51,6 +51,7 @@ class ConflictDetector:
     # Threshold for semantic contradiction detection
     SEMANTIC_CONTRADICTION_PAIRS = {
         ("normal", "below_normal"): True,
+        ("normal", "drought"): True,
         ("above_normal", "below_normal"): True,
         ("increase", "decrease"): True,
         ("growth", "contraction"): True,

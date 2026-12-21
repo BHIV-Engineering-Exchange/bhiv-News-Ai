@@ -18,7 +18,8 @@ from quantum_bridge.qcg_client import (
     QCGValidationError,
 )
 from quantum_bridge.translator import TranslationError, WorkloadTranslator
-from runtime.output_store import OutputStore
+from runtime.guptachar_boundary import is_public_retrieval_blocked
+from runtime.output_store import OutputNotFoundError, OutputStore
 from runtime.replay_store import ReplayStore
 
 
@@ -98,6 +99,27 @@ class QuantumBridgeService:
 
     def execute(self, request: QuantumBridgeRequest) -> Dict[str, Any]:
         """Run Eligibility -> Translation -> QCG Discovery/Validate/Submit/Certificate -> Persist."""
+        source_trace_id = (request.source_trace_id or "").strip()
+        if source_trace_id:
+            if source_trace_id.upper().startswith("GUP-"):
+                raise PermissionError(
+                    "Restricted Guptachar records cannot be exported to Quantum Bridge"
+                )
+            try:
+                stored_source, _ = self.output_store.read_by_trace_id(source_trace_id)
+            except OutputNotFoundError:
+                stored_source = None
+            if stored_source is not None and (
+                stored_source.get("boundary") == "guptachar"
+                or stored_source.get("route") == "guptachar"
+                or (
+                    "classification" in stored_source
+                    and is_public_retrieval_blocked(stored_source, source_trace_id)
+                )
+            ):
+                raise PermissionError(
+                    "Restricted Guptachar records cannot be exported to Quantum Bridge"
+                )
         input_fingerprint = self.compute_input_fingerprint(request)
         samachar_trace_id = f"SAM-QBG-{uuid.uuid4().hex[:12]}"
         execution_id = f"EXEC-QBG-{uuid.uuid4().hex[:12].upper()}"
