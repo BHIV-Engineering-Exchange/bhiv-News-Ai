@@ -7246,20 +7246,35 @@ async def ingest_file(file: UploadFile = File(...)):
             )
 
         except Exception as e:
-            return JSONResponse(
-                status_code=500,
-                content=RuntimeErrorResponse.build(
-                    trace_id=trace_id,
-                    error_code="BUCKET_PERSISTENCE_ERROR",
-                    message=(
-                        f"Failed to store Bucket lineage reference after "
-                        f"output creation: {str(e)}"
-                    ),
-                    stage="bucket_persistence",
-                    failed_step="bucket_client_store_artifact_reference",
-                    source_type=detected_format,
-                ),
+            allow_local_fallback = (
+                os.getenv("ENVIRONMENT", "development").strip().lower() != "production"
+                and os.getenv("SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK", "").strip().lower() == "true"
             )
+            if not allow_local_fallback:
+                return JSONResponse(
+                    status_code=500,
+                    content=RuntimeErrorResponse.build(
+                        trace_id=trace_id,
+                        error_code="BUCKET_PERSISTENCE_ERROR",
+                        message=(
+                            f"Failed to store Bucket lineage reference after "
+                            f"output creation: {str(e)}"
+                        ),
+                        stage="bucket_persistence",
+                        failed_step="bucket_client_store_artifact_reference",
+                        source_type=detected_format,
+                    ),
+                )
+            logger.warning(
+                "Bucket persistence failed in local fallback mode (trace_id=%s): %s",
+                trace_id,
+                str(e),
+            )
+            bucket_artifact = {
+                "status": "local_fallback",
+                "storage_type": "local_output_store_only",
+                "reason": str(e),
+            }
 
         # ---------------------------------------------------------
         # 8. Return canonical ingestion response

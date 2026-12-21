@@ -113,11 +113,18 @@ export default function IngestPage() {
       const payload = await response.json().catch(() => null)
 
       if (!response.ok) {
+        const nestedError =
+          payload &&
+          typeof payload.error === 'object' &&
+          payload.error !== null &&
+          typeof payload.error.message === 'string'
+            ? payload.error.message
+            : null
         const message = payload && typeof payload.detail === 'string'
           ? payload.detail
           : payload && typeof payload.message === 'string'
             ? payload.message
-            : `Ingestion failed with status ${response.status}.`
+            : nestedError || `Ingestion failed with status ${response.status}.`
         throw new Error(message)
       }
 
