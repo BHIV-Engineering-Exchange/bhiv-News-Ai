@@ -5,8 +5,10 @@ Same source → same hash. Always. Deterministic.
 """
 
 import hashlib
+import re
 from typing import Dict, Any
 from datetime import datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 class SourceHashGenerator:
@@ -131,6 +133,36 @@ def get_source_metadata(source_url: str, raw_content: str) -> Dict[str, Any]:
         Metadata dictionary
     """
     return _generator.get_source_metadata(source_url, raw_content)
+
+
+_TRACKING_QUERY_PREFIXES = ("utm_",)
+_TRACKING_QUERY_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid"}
+
+
+def normalize_dedup_key(value: str) -> str:
+    """
+    Canonicalize a URL or text string for deduplication checks without altering
+    raw pre-parse `generate_source_hash()` determinism.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+
+    if raw.lower().startswith(("http://", "https://")):
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        netloc = parts.netloc.lower()
+        path = parts.path.rstrip("/") or "/"
+        # Strip common tracking params and sort remaining params deterministically.
+        filtered_query = sorted(
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=False)
+            if not k.lower().startswith(_TRACKING_QUERY_PREFIXES)
+            and k.lower() not in _TRACKING_QUERY_KEYS
+        )
+        return urlunsplit((scheme, netloc, path, urlencode(filtered_query), ""))
+
+    return re.sub(r"\s+", " ", raw).strip()
 
 
 def test_hash_generation():

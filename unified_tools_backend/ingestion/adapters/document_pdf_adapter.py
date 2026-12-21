@@ -26,11 +26,13 @@ class DocumentPdfAdapter:
             if page_count == 0:
                 raise ValueError("PDF has no pages")
                 
-            text = ""
-            for page in reader.pages:
-                extracted = page.extract_text()
-                if extracted:
-                    text += extracted + "\n"
+            with BoundedText() as buffer:
+                for page in reader.pages:
+                    extracted = page.extract_text()
+                    if extracted:
+                        buffer.write(extracted)
+                        buffer.write("\n")
+                text = buffer.getvalue()
                     
             metadata = {}
             if reader.metadata:

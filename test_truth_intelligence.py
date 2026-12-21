@@ -105,13 +105,16 @@ def test_phase1_truth_classification():
         ([{"source_id": "s1", "primary_evidence": True}], "PRIMARY_EVIDENCE", 4),
     ]
     
+    all_ok = True
     for sources, expected_name, expected_level in test_cases:
         level = classify_truth_level(sources)
-        status = "✓" if level == expected_level else "✗"
+        matched = level == expected_level
+        all_ok = all_ok and matched
+        status = "✓" if matched else "✗"
         print(f"{status} Sources: {len(sources)} → Level {level} ({expected_name})")
     
     print(f"✓ Phase 1 Complete")
-    return
+    return all_ok
 
 
 def test_phase2_source_reliability():
@@ -131,7 +134,7 @@ def test_phase2_source_reliability():
         print(f"✓ {metadata['source_id']}: {metadata['reliability_score']} ({metadata['reliability_tier']})")
     
     print(f"✓ Phase 2 Complete")
-    return
+    return True
 
 
 def test_phase3_event_matching():
@@ -154,7 +157,7 @@ def test_phase3_event_matching():
         print(f"  Match Reasons: {group['match_reasons']}")
     
     print(f"✓ Phase 3 Complete")
-    return
+    return groups['total_events'] == len(events)
 
 
 def test_phase4_conflict_detection():
@@ -178,7 +181,7 @@ def test_phase4_conflict_detection():
         print(f"⚠ No conflict detected (may need investigation)")
     
     print(f"✓ Phase 4 Complete")
-    return
+    return bool(conflicts['conflict_flag'])
 
 
 def test_phase5_truth_state_resolution():
@@ -211,7 +214,7 @@ def test_phase5_truth_state_resolution():
     print(f"✓ Conflicting Sources: {truth_res.get('conflicting_sources')}")
     
     print(f"✓ Phase 5 Complete")
-    return
+    return bool(truth_res)
 
 
 def test_phase6_pipeline_integration():
@@ -251,10 +254,10 @@ def test_phase6_pipeline_integration():
     else:
         missing = [k for k in required_keys if k not in truth_intel]
         print(f"✗ Missing keys: {missing}")
-        return
+        return False
     
     print(f"✓ Phase 6 Complete")
-    return
+    return True
 
 
 def validate_output_format():

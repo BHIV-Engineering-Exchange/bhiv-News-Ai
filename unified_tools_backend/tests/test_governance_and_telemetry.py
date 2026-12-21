@@ -155,3 +155,77 @@ def test_samachar_guptachar_boundary_isolation(isolated_runtime):
     feed = client.get("/api/v1/live-feed", headers=viewer_headers)
     assert feed.status_code == 200
     assert not any(item["id"] == gup_trace_id for item in feed.json()["items"])
+
+
+def test_patched_live_feed_and_quantum_bridge_block_restricted_records(isolated_runtime):
+    """Regression tests for DEF-SEC-01, DEF-SEC-02, and DEF-SEC-04."""
+    from runtime.output_store import OutputStore
+
+    client, _, _ = isolated_runtime
+    viewer_headers = {"Authorization": f"Bearer {_make_token(roles=['viewer'])}"}
+    store = OutputStore()
+
+    # Write a synthetic nested-restricted record and an unclassified record into public OutputStore
+    nested_id = "SAM-NESTED-RESTRICTED-01"
+    store.write_result(
+        {
+            "trace_id": nested_id,
+            "classification": {
+                "route": "guptachar",
+                "sensitivity_level": "restricted",
+                "is_sensitive": True,
+                "truth_level": 2,
+            },
+            "summary": "SYNTHETIC_NESTED_MUST_NOT_LEAK",
+        },
+        execution_id="exec-nested-01",
+        input_fingerprint="sha256:nested01",
+    )
+    missing_cls_id = "SAM-MISSING-CLASS-01"
+    store.write_result(
+        {"trace_id": missing_cls_id, "summary": "SYNTHETIC_UNCLASSIFIED_MUST_NOT_LEAK"},
+        execution_id="exec-missing-01",
+        input_fingerprint="sha256:missing01",
+    )
+
+    # DEF-SEC-01: Neither nested-restricted nor missing-classification appears in /api/v1/live-feed
+    feed = client.get("/api/v1/live-feed", headers=viewer_headers)
+    assert feed.status_code == 200
+    feed_ids = {item["id"] for item in feed.json()["items"]}
+    assert nested_id not in feed_ids
+    assert missing_cls_id not in feed_ids
+
+    # DEF-SEC-04: Public quantum retrieval blocks GUP- prefix and nested-restricted record
+    assert client.get("/api/v1/quantum/bridge/GUP-SYNTHETIC-01", headers=viewer_headers).status_code == 404
+    assert client.get(f"/api/v1/quantum/bridge/{nested_id}", headers=viewer_headers).status_code == 404
+
+    # DEF-SEC-02: QuantumBridge POST blocks GUP- and nested-restricted source_trace_id with 403
+    qb_gup = client.post(
+        "/api/v1/quantum/bridge",
+        json={
+            "source_trace_id": "GUP-SYNTHETIC-01",
+            "workload_type": "SAMACHAR_SIGNAL_RANKING",
+            "signals": [
+                {"signal_id": "S1", "weight": 0.5},
+                {"signal_id": "S2", "weight": 0.5},
+            ],
+        },
+        headers=viewer_headers,
+    )
+    assert qb_gup.status_code == 403
+    assert qb_gup.json()["error"]["code"] == "QUANTUM_BRIDGE_RESTRICTED_BLOCKED"
+
+    qb_nested = client.post(
+        "/api/v1/quantum/bridge",
+        json={
+            "source_trace_id": nested_id,
+            "workload_type": "SAMACHAR_SIGNAL_RANKING",
+            "signals": [
+                {"signal_id": "S1", "weight": 0.5},
+                {"signal_id": "S2", "weight": 0.5},
+            ],
+        },
+        headers=viewer_headers,
+    )
+    assert qb_nested.status_code == 403
+    assert qb_nested.json()["error"]["code"] == "QUANTUM_BRIDGE_RESTRICTED_BLOCKED"

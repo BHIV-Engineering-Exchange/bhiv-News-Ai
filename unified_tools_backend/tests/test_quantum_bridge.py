@@ -2,9 +2,11 @@
 test_quantum_bridge.py — Quantum Bridge v1 Contract, Fallback, Boundary & Error Tests
 """
 
+from datetime import datetime, timedelta, timezone
 import sys
 from pathlib import Path
 
+import jwt
 import pytest
 import requests
 from fastapi.testclient import TestClient
@@ -13,8 +15,25 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from auth.bhiv_auth import get_jwt_secret
 from main import app
 from runtime.output_store import OutputStore
+
+
+def _auth_headers() -> dict:
+    token = jwt.encode(
+        {
+            "user_id": "usr_qb_test",
+            "email": "analyst@blackholeinfiverse.com",
+            "isGuest": False,
+            "allowedApps": ["samachar"],
+            "lifecycle_status": "ACTIVE",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        },
+        get_jwt_secret(),
+        algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -34,6 +53,19 @@ def _store_public_record(trace_id):
     )
 
 
+def test_quantum_bridge_requires_authentication(client: TestClient):
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-UNAUTH-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 2,
+            "edges": [{"u": 0, "v": 1, "weight": 1.0}],
+        },
+    )
+    assert resp.status_code == 401
+
+
 def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
@@ -44,6 +76,7 @@ def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
             "edges": [{"u": 0, "v": 1, "weight": 1.0}],
             "classification": {"route": "guptachar", "is_sensitive": True},
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 403
     assert resp.json()["execution_state"] == "BLOCKED"
@@ -75,7 +108,7 @@ def test_quantum_bridge_blocks_missing_or_invalid_public_classification(
     if classification is not None:
         payload["classification"] = classification
 
-    resp = client.post("/api/v1/intelligence/quantum-bridge", json=payload)
+    resp = client.post("/api/v1/intelligence/quantum-bridge", json=payload, headers=_auth_headers())
     assert resp.status_code == 403
     assert resp.json()["execution_state"] == "BLOCKED"
 
@@ -89,6 +122,7 @@ def test_quantum_bridge_unsupported_workload_remains_classical_only(client: Test
             "num_nodes": 3,
             "edges": [{"u": 0, "v": 1, "weight": 1.0}],
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -121,6 +155,7 @@ def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClie
             },
             "allow_classical_fallback": True,
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -151,6 +186,7 @@ def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(clien
             },
             "allow_classical_fallback": False,
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 503
     body = resp.json()
@@ -162,12 +198,16 @@ def test_quantum_bridge_requires_stored_public_classification(client: TestClient
         pytest.fail("Unverified intelligence must stay local")
 
     monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
-    response = client.post("/api/v1/intelligence/quantum-bridge", json={
-        "trace_id": "SAM-MISSING",
-        "num_nodes": 2,
-        "edges": [{"u": 0, "v": 1}],
-        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
-    })
+    response = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json={
+            "trace_id": "SAM-MISSING",
+            "num_nodes": 2,
+            "edges": [{"u": 0, "v": 1}],
+            "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        },
+        headers=_auth_headers(),
+    )
     assert response.status_code == 403
 
 
@@ -254,6 +294,7 @@ def test_quantum_bridge_503_json_blocked_returns_blocked_without_fallback(
                 "truth_level": 2,
             },
         },
+        headers=_auth_headers(),
     )
     assert resp.status_code == 503
     body = resp.json()
@@ -329,6 +370,7 @@ def test_qcg_classical_fallback_uses_verified_invocation_envelope(
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=True),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 200
@@ -368,6 +410,7 @@ def test_qcg_blocked_path_is_never_accepted_as_success(
         json=valid_bridge_payload(
             allow_classical_fallback=allow_fallback,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == expected_status
@@ -394,6 +437,7 @@ def test_qcg_local_simulator_is_not_reported_as_verified_quantum(
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=False),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -414,6 +458,7 @@ def test_qcg_local_simulator_uses_classical_fallback_when_allowed(
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=True),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 200
@@ -445,6 +490,7 @@ def test_qcg_invalid_invocation_evidence_is_rejected(
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=False),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -465,6 +511,7 @@ def test_hardware_required_request_never_uses_classical_fallback(
             allow_classical_fallback=True,
             require_live_hardware=True,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -488,6 +535,7 @@ def test_hardware_required_request_does_not_fallback_when_qcg_unavailable(
             allow_classical_fallback=True,
             require_live_hardware=True,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -516,6 +564,7 @@ def test_hardware_required_request_blocks_live_claim_with_simulator_metadata(
             allow_classical_fallback=False,
             require_live_hardware=True,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -539,6 +588,7 @@ def test_qcg_missing_or_mismatched_parent_trace_is_rejected(
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=False),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503
@@ -593,6 +643,7 @@ def test_hardware_required_accepts_verified_quantum_live_and_persists_evidence(
             allow_classical_fallback=False,
             require_live_hardware=True,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 200
@@ -662,6 +713,7 @@ def test_hardware_required_rejects_unverified_quantum_live_claims(
             allow_classical_fallback=True,
             require_live_hardware=True,
         ),
+        headers=_auth_headers(),
     )
 
     assert resp.status_code == 503

@@ -121,18 +121,11 @@ class EntityExtractor:
             if re.search(r"\d{3,}",value):
                 continue
  
-            if re.search(r"[a-z][A-Z]", value):
-                continue
- 
             if len(value.split()) > 6:
                 continue
 
             # Reject multiline entities
             if "\n" in value:
-                continue
-
-            # Reject excessively long entities
-            if len(value.split()) > 6:
                 continue
 
             # Reject report titles

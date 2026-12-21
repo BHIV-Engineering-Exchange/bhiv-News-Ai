@@ -6,6 +6,7 @@ This module is intentionally standalone: no API wiring, no auth, no ingestion mu
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from typing import Any, Dict, List, Optional, Tuple
@@ -70,6 +71,23 @@ def _parse_time(ts: Any) -> str:
     if isinstance(ts, str):
         return ts
     return ""
+
+
+def _parse_iso_utc(ts: Any) -> Optional[datetime]:
+    """Parse an ISO-8601 timestamp to a timezone-aware UTC datetime."""
+    if not isinstance(ts, str):
+        return None
+    raw = ts.strip()
+    if not raw:
+        return None
+    normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _is_complete_joined_record(record: Dict[str, Any]) -> bool:
@@ -161,12 +179,26 @@ def filter_events(
             if not isinstance(item_geo, str) or item_geo.lower() != str(geo).lower():
                 continue
 
-        if start_time is not None and item_ts:
-            if item_ts < str(start_time):
+        if start_time is not None:
+            if not item_ts:
+                continue
+            dt_item = _parse_iso_utc(item_ts)
+            dt_start = _parse_iso_utc(str(start_time))
+            if dt_item is not None and dt_start is not None:
+                if dt_item < dt_start:
+                    continue
+            elif item_ts < str(start_time):
                 continue
 
-        if end_time is not None and item_ts:
-            if item_ts > str(end_time):
+        if end_time is not None:
+            if not item_ts:
+                continue
+            dt_item = _parse_iso_utc(item_ts)
+            dt_end = _parse_iso_utc(str(end_time))
+            if dt_item is not None and dt_end is not None:
+                if dt_item > dt_end:
+                    continue
+            elif item_ts > str(end_time):
                 continue
 
         if min_truth_level is not None:

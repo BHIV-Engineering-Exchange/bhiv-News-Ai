@@ -66,3 +66,22 @@ def test_output_validator_detects_signal_drift_and_legacy_flags(tmp_path):
     assert any("route mismatch" in error for error in errors)
     assert any("ordered result projection" in error for error in errors)
     assert any("tts_text" in error for error in errors)
+
+
+def test_filter_events_normalizes_mixed_timezones_and_rejects_empty_ts(tmp_path):
+    events = [
+        {"event_id": "TZ-IST", "geo": "Delhi", "timestamp": "2026-12-15T10:00:00+05:30"},  # 04:30Z
+        {"event_id": "TZ-UTC", "geo": "Delhi", "timestamp": "2026-12-15T06:00:00Z"},       # 06:00Z
+    ]
+    signals = [
+        {"event_id": "TZ-IST", "truth_level": 3, "conflict_flag": False, "signal_type": "info", "is_sensitive": False},
+        {"event_id": "TZ-UTC", "truth_level": 3, "conflict_flag": False, "signal_type": "info", "is_sensitive": False},
+    ]
+    (tmp_path / "tz_intel_events.json").write_text(json.dumps({"events": events}), encoding="utf-8")
+    (tmp_path / "tz_signals.json").write_text(json.dumps({"signals": signals}), encoding="utf-8")
+
+    resp = run_query("tz", {"start_time": "2026-12-15T05:00:00Z"}, str(tmp_path), public_only=True)
+    assert [r["event_id"] for r in resp["results"]] == ["TZ-UTC"]
+
+    from intelligence_query.query_engine import filter_events
+    assert filter_events([{"event_id": "NO-TS", "timestamp": ""}], start_time="2026-12-15T00:00:00Z") == []

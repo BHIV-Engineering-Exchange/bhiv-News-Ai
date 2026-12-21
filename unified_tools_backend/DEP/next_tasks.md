@@ -3,8 +3,8 @@
 ## Priority 1 — Close Live External SSO & Classical Environment Items
 - **Owner:** Ganesh Vishwakarma + Kanishk Singh (with Pravesh Auth Owner)
 - **Actions:**
-  1. Inject shared live `JWT_SECRET`, deploy/map Samachar under `https://samachar.blackholeinfiverse.com`, and execute the 6-step Pravesh SSO cookie E2E checklist.
-  2. Install `python-docx` in `.venv`, stream non-PDF ingestion adapters, and fix `BucketClient` stale `parent_hash` retry when live `BUCKET_URL` is connected.
+  1. *(Local HS256 `blackhole_auth` verified 21 Dec 2026: `6/6` unit + `25/25` E2E against `:8080`/`:5173`/`:8000`/`:3000`.)* Remaining: inject shared live remote `JWT_SECRET` & RS256 Guptachar keys, deploy/map Samachar under `https://samachar.blackholeinfiverse.com`, and execute the remote Pravesh SSO cookie E2E checklist. Also complete interactive browser popup check and Option B (`BHIV_AUTH_STRICT=true`) live run.
+  2. *(Update 21 Dec 2026: `python-docx==1.2.0` is installed in `.venv`.)* Stream non-PDF ingestion adapters, fix `BucketClient` stale `parent_hash` retry when live `BUCKET_URL` is connected, resolve the local `:8080` collision between `blackhole_auth` and Vision Runtime, and configure `DATABASE_URL`/`DIRECT_URL` if testing Next.js `/api/scraped-news` CRUD.
   3. Commit & PR all local convergence changes (`quantum_bridge/`, `governance/`, `auth/`, updated `main.py`, frontend updates, DEP/Evidence Packet) without committing `.env`, `.db`, or test JSON artifacts.
 
 ## Priority 2 — Ecosystem & Live QPU Verification
