@@ -8,6 +8,7 @@ policy contradictions, and timeline inconsistencies.
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
+import re
 
 class ConflictType(Enum):
     """Types of conflicts that can be detected."""
@@ -15,6 +16,7 @@ class ConflictType(Enum):
     OPPOSING_CLAIM = "opposing_claim"
     NUMERIC_INCOMPATIBILITY = "numeric_incompatibility"
     TIMELINE_INCONSISTENCY = "timeline_inconsistency"
+    LOCATION_INCONSISTENCY = "location_inconsistency"
     POLICY_CONTRADICTION = "policy_contradiction"
     SEMANTIC_CONTRADICTION = "semantic_contradiction"
 
@@ -23,6 +25,8 @@ FACTUAL_FIELDS = ['status', 'outcome', 'verified', 'result', 'decision']
 BOOLEAN_FIELDS = ['is_active', 'is_verified', 'is_complete', 'is_truthful', 'confirmed', 'denied']
 NUMERIC_FIELDS = ['amount', 'count', 'score', 'value', 'percentage', 'rate', 'population', 'price', 'casualties']
 TIMESTAMP_FIELDS = ['timestamp', 'date', 'published_at', 'created_at', 'event_time', 'event_date']
+EVENT_DATE_FIELDS = ['event_date', 'event_time']
+LOCATION_FIELDS = ['location', 'geo']
 POLICY_FIELDS = ['policy', 'stance', 'position', 'recommendation', 'guideline']
 SEMANTIC_FIELDS = ['prediction', 'forecast', 'outlook', 'expectation']
 
@@ -51,6 +55,7 @@ class ConflictDetector:
     # Threshold for semantic contradiction detection
     SEMANTIC_CONTRADICTION_PAIRS = {
         ("normal", "below_normal"): True,
+        ("normal", "above_normal"): True,
         ("normal", "drought"): True,
         ("above_normal", "below_normal"): True,
         ("increase", "decrease"): True,
@@ -102,6 +107,7 @@ class ConflictDetector:
             self._check_opposing_claims(relevant_events),
             self._check_numeric_incompatibilities(relevant_events),
             self._check_timeline_inconsistencies(relevant_events),
+            self._check_location_inconsistencies(relevant_events),
             self._check_policy_contradictions(relevant_events),
             self._check_semantic_contradictions(relevant_events),
         ]
@@ -136,6 +142,7 @@ class ConflictDetector:
         conflicts.extend(self._get_opposing_claims(relevant_events))
         conflicts.extend(self._get_numeric_incompatibilities(relevant_events))
         conflicts.extend(self._get_timeline_inconsistencies(relevant_events))
+        conflicts.extend(self._get_location_inconsistencies(relevant_events))
         conflicts.extend(self._get_policy_contradictions(relevant_events))
         conflicts.extend(self._get_semantic_contradictions(relevant_events))
 
@@ -244,7 +251,7 @@ class ConflictDetector:
         import datetime
 
         inconsistencies = []
-        timestamps_by_id: Dict[str, List[datetime.datetime]] = {}
+        timestamps_by_id_field: Dict[Tuple[str, str], List[datetime.datetime]] = {}
 
         for event in events:
             eid = event.get('event_id') or event.get('source_hash', 'unknown')
@@ -257,25 +264,92 @@ class ConflictDetector:
                         else:
                             parsed = ts
 
-                        if eid not in timestamps_by_id:
-                            timestamps_by_id[eid] = []
-                        timestamps_by_id[eid].append(parsed)
+                        key = (eid, field)
+                        timestamps_by_id_field.setdefault(key, []).append(parsed)
                     except (ValueError, TypeError):
                         continue
 
-        # Check for same event_id with different timestamps
-        for eid, timestamps in timestamps_by_id.items():
+        # Check for same event_id with conflicting values for the same timestamp field
+        for (eid, field), timestamps in timestamps_by_id_field.items():
             if len(timestamps) > 1:
                 unique_times = set(timestamps)
                 if len(unique_times) > 1:
                     inconsistencies.append(ConflictRecord(
                         conflict_type=ConflictType.TIMELINE_INCONSISTENCY,
-                        field='timestamp',
+                        field=field,
                         conflicting_values=[str(t) for t in unique_times],
                         conflicting_event_ids=[eid]
                     ))
 
+        # Check for cross-event inconsistencies specifically on event occurrence dates/times
+        # (do NOT compare published_at/timestamp across events, since independent sources
+        # legitimately publish reports about the same event at different times).
+        for field in EVENT_DATE_FIELDS:
+            values_map: Dict[Any, List[str]] = {}
+            raw_labels: Dict[Any, str] = {}
+            for event in events:
+                ts = event.get(field)
+                if ts is None or str(ts).strip() == "":
+                    continue
+                eid = event.get('event_id') or event.get('source_hash', 'unknown')
+                try:
+                    if isinstance(ts, str):
+                        parsed = datetime.datetime.fromisoformat(ts.strip().replace('Z', '+00:00'))
+                    elif isinstance(ts, datetime.datetime):
+                        parsed = ts
+                    elif isinstance(ts, datetime.date):
+                        parsed = datetime.datetime(ts.year, ts.month, ts.day)
+                    else:
+                        continue
+                    if field == 'event_date':
+                        key: Any = parsed.date()
+                        label = key.isoformat()
+                    else:
+                        key = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=datetime.timezone.utc)
+                        label = key.isoformat()
+                except (ValueError, TypeError):
+                    continue
+                values_map.setdefault(key, []).append(eid)
+                raw_labels[key] = label
+
+            if len(values_map) > 1:
+                sorted_keys = sorted(values_map.keys())
+                inconsistencies.append(ConflictRecord(
+                    conflict_type=ConflictType.TIMELINE_INCONSISTENCY,
+                    field=field,
+                    conflicting_values=[raw_labels[k] for k in sorted_keys],
+                    conflicting_event_ids=[eid for k in sorted_keys for eid in values_map[k]]
+                ))
+
         return inconsistencies
+
+    def _check_location_inconsistencies(self, events: List[Dict[str, Any]]) -> bool:
+        """Check for conflicting reported locations across events sharing a registry_reference_id."""
+        return len(self._get_location_inconsistencies(events)) > 0
+
+    def _get_location_inconsistencies(self, events: List[Dict[str, Any]]) -> List[ConflictRecord]:
+        """Get detailed location inconsistencies."""
+        contradictions = []
+        for field in LOCATION_FIELDS:
+            locations: Dict[str, List[str]] = {}
+            for event in events:
+                raw_val = event.get(field)
+                if raw_val is None:
+                    continue
+                normalized = " ".join(str(raw_val).strip().lower().split())
+                if not normalized:
+                    continue
+                eid = event.get('event_id') or event.get('source_hash', 'unknown')
+                locations.setdefault(normalized, []).append(eid)
+
+            if len(locations) > 1:
+                contradictions.append(ConflictRecord(
+                    conflict_type=ConflictType.LOCATION_INCONSISTENCY,
+                    field=field,
+                    conflicting_values=list(locations.keys()),
+                    conflicting_event_ids=[eid for eids in locations.values() for eid in eids]
+                ))
+        return contradictions
 
     def _check_policy_contradictions(self, events: List[Dict[str, Any]]) -> bool:
         """Check for policy contradictions."""
@@ -331,10 +405,16 @@ class ConflictDetector:
                         ))
         return contradictions
 
+    @staticmethod
+    def _normalize_term(term: str) -> str:
+        return re.sub(r"[\s\-]+", "_", term.strip().lower())
+
     def _are_opposing_terms(self, term1: str, term2: str) -> bool:
         """Check if two terms are semantically opposing."""
-        pair = (term1.strip(), term2.strip())
-        reverse_pair = (term2.strip(), term1.strip())
+        norm1 = self._normalize_term(term1)
+        norm2 = self._normalize_term(term2)
+        pair = (norm1, norm2)
+        reverse_pair = (norm2, norm1)
 
         # Check predefined pairs
         if pair in self.SEMANTIC_CONTRADICTION_PAIRS:
@@ -345,9 +425,9 @@ class ConflictDetector:
         # Check for direct negation
         negation_prefixes = ['not_', 'non_', 'un', 'anti', 'de', 'dis']
         for prefix in negation_prefixes:
-            if term1.startswith(prefix) and term1[len(prefix):] == term2:
+            if norm1.startswith(prefix) and norm1[len(prefix):] == norm2:
                 return True
-            if term2.startswith(prefix) and term2[len(prefix):] == term1:
+            if norm2.startswith(prefix) and norm2[len(prefix):] == norm1:
                 return True
 
         return False

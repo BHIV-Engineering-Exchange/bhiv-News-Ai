@@ -30,8 +30,9 @@ class DocumentPdfAdapter:
                 for page in reader.pages:
                     extracted = page.extract_text()
                     if extracted:
+                        if buffer.tell():
+                            buffer.write("\n")
                         buffer.write(extracted)
-                        buffer.write("\n")
                 text = buffer.getvalue()
                     
             metadata = {}

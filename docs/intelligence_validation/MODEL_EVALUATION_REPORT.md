@@ -53,3 +53,28 @@
 - **`MM-006` (PDF via `pypdf`):** Unblocked — invalid PDF bytes cleanly rejected (`PASS`). Multimodal now **`9 PASS, 1 BLOCKED (VISION_RUNTIME_URL), 0 FAIL`**.
 - **`sentiment.py` word-boundary fix:** `Accuracy=0.8400`, `Macro F1=0.8312` (eliminated `"Hyderabad"`/`"bad"` and `"enterprise"`/`"rise"` substring false positives).
 - **`summarizer.py` (`DEF-SEC-07`):** Replaced literal URL/key env-var names with `UNIGURU_URL` / `UNIGURU_API_KEY` (extractive fallback remains active when unset).
+
+---
+
+## BHIV-SAM-GUP-AIML-02 Re-Evaluation — 21 December 2026 (`50c52d1` + uncommitted local fixes, LOCAL)
+
+- **CI Command:** `python -m pytest tests/intelligence_quality/ -v` (from `unified_tools_backend/`) → **`40 passed, 0 failed, 1 warning` (`13.06s`)**
+- **Evaluation Script:** `.\.venv\Scripts\python.exe docs\intelligence_validation\run_evaluation.py` (`2026-12-21T10:09:49Z`)
+
+| Metric | AIML-01 Baseline | AIML-02 Result | Status |
+| --- | --- | --- | --- |
+| `ClassificationEngine` (`n=25`) | `Acc=1.0000, Macro F1=1.0000` | `Acc=1.0000, Macro F1=1.0000` | LOCAL (rule-based) |
+| `sentiment.analyze` polarity (`n=25`) | `Acc=0.8400, Macro F1=0.8312` | `Acc=0.8400, Macro F1=0.8312` | LOCAL (word-boundary regex) |
+| `sentiment.analyze` tone (`n=25`) | `Acc=0.9600, Macro F1=0.9589` | `Acc=0.9600, Macro F1=0.9589` | LOCAL |
+| `EntityExtractor` Locations (`n=25`, `en_core_web_sm`) | `P=0.9231, R=0.8000, F1=0.8571` | `P=0.9231, R=0.8000, F1=0.8571` | LOCAL |
+| `EntityExtractor` Organizations (`n=25`) | `P=0.7500, R=0.5000, F1=0.6000` | `P=0.7500, R=0.5000, F1=0.6000` | LOCAL (`DEF-NER-02/03` open) |
+| `EntityExtractor` **Dates** (`n=25`) | `P=0.0400, R=1.0000, F1=0.0769` (`TP=1, FP=24, FN=0`) | **`P=1.0000, R=1.0000, F1=1.0000` (`TP=1, FP=0, FN=0`)** | **FIXED** (backfill removed + year filter bug fixed) |
+| `EntityExtractor` **All combined** (`n=25`) | `P=0.4130, R=0.6786, F1=0.5135` (`TP=19, FP=27, FN=9`) | **`P=0.8636, R=0.6786, F1=0.7600` (`TP=19, FP=3, FN=9`)** | **IMPROVED** |
+| Malformed (`MAL-001`–`MAL-010`) | `9/10 PASS` (`MAL-003` open) | **`10/10 PASS`** | **FIXED** (`MAL-003`) |
+| Conflicting (`CON-001`–`CON-010`) | `7/10 PASS` (`CON-005/007/008` open) | **`10/10 PASS`** | **FIXED** (`CON-005/007/008`) |
+| Guptachar boundary (`RES-001`–`RES-015`) | `15/15 PASS` | **`15/15 PASS`** | LOCAL |
+| Duplicates (`DUP-001`–`DUP-010`) | `6/10` raw · `9/10` canonical | `6/10` raw · **`9/10` canonical** (`DUP-003` RFC 3986) | LOCAL |
+| Multimodal / Docs / Geo (`MM-001`–`MM-010`) | `9 PASS, 1 BLOCKED, 0 FAIL` | **`9 PASS, 1 BLOCKED` (`MM-010` `VISION_RUNTIME_URL`)** | LOCAL / BLOCKED |
+| Search / Retrieval (`RET-001`–`RET-010`) | `10/10`, `P@5=1.0, R@5=1.0, tz_bug=False` | **`10/10`, `P@5=1.0, R@5=1.0, tz_bug=False`** | LOCAL |
+| `DEF-ING-05` PDF bounded extraction | Open in baseline doc | **FIXED & VERIFIED** (`BoundedText()` + exact 1 MiB test) | LOCAL |
+| `NewsIntelligenceService` latency (`n=25`) | `11.904 ms` mean, `21.196 ms` max | **`10.656 ms` mean, `19.934 ms` max** | LOCAL |

@@ -30,13 +30,38 @@ class NewsIntelligenceService:
 
     def process(self, scraped_data: dict, scraping_time: float = 0):
 
+        if not isinstance(scraped_data, dict):
+            raise ValueError("Invalid record: scraped_data must be a dict")
+
         processing_times = {}
 
-        title = scraped_data.get("title", "")
-        content = scraped_data.get("content", "")
-        publication_date = scraped_data.get("publication_date", "")
+        raw_title = scraped_data.get("title")
+        raw_source = (
+            scraped_data.get("source")
+            if scraped_data.get("source") is not None
+            else (
+                scraped_data.get("source_url")
+                if scraped_data.get("source_url") is not None
+                else scraped_data.get("url")
+            )
+        )
+        title = str(raw_title).strip() if raw_title is not None else ""
+        source = str(raw_source).strip() if raw_source is not None else ""
 
-        # Extract clean publication date
+        if not title and not source:
+            raise ValueError(
+                "Invalid record: missing both 'title' and 'source' metadata"
+            )
+
+        raw_content = scraped_data.get("content")
+        content = str(raw_content) if raw_content is not None else ""
+
+        raw_publication_date = scraped_data.get("publication_date")
+        publication_date = (
+            str(raw_publication_date) if raw_publication_date is not None else ""
+        )
+
+        # Extract clean publication date metadata separately (do NOT inject into NER text)
         date_match = re.search(
             r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s+\d{4}",
             publication_date,
@@ -49,14 +74,11 @@ class NewsIntelligenceService:
             else ""
         )
 
-        
-        # Build clean document
+        # Build clean document from article text only so metadata publication_date
+        # does not produce artificial DATE entity predictions.
         document = f"""
 Title:
 {title}
-
-Published:
-{clean_publication_date}
 
 Content:
 {content}
@@ -127,11 +149,8 @@ Content:
             2
         )
 
-        # Use scraper publication date if needed
-        if not result.get("dates") and clean_publication_date:
-            result["dates"] = [clean_publication_date]
-
-        # Processing Trace
+        # Processing Trace (do NOT backfill publication_date into validated_entities["dates"];
+        # preserve publication metadata separately below.)
         processing_times["scraping"] = round(scraping_time,2)
         processing_times["total"] = round(sum(processing_times.values()),2)
 
@@ -158,6 +177,10 @@ Content:
                 "organizations": result.get("organizations",[]),
                 "locations": result.get("locations",[]),
                 "dates": result.get("dates",[])
+            },
+            "metadata": {
+                "source": source or None,
+                "publication_date": clean_publication_date or None,
             },
             "classification": classification,
             "evidence": evidence,

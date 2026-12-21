@@ -16,8 +16,10 @@
 ## 2. Memory & Scaling Notes
 
 - `DocumentDocxAdapter` enforces an **8 MiB** expanded ZIP limit + `BoundedText()` (verified in code).
-- `DocumentPdfAdapter.extract()` (`document_pdf_adapter.py:29-33`) concatenates `text += extracted + "\n"` in RAM rather than streaming via `BoundedText()` (**DEF-ING-05**).
+- `DocumentPdfAdapter.extract()` and `extract_from_path()` stream via `BoundedText()` (**DEF-ING-05 FIXED**: `extract_from_path()` in `942c917`, `extract()` in `8d640bc`, inter-page separator hardened 21 Dec 2026 to avoid spurious `DocumentLimitExceeded` at exact `1 MiB` boundary; regression-tested in `unified_tools_backend/tests/intelligence_quality/test_pdf_bounded_extraction.py`).
 - `ReplayStore` and `OutputStore` are local-disk JSON/file-backed on `origin/main` (single-host durability only; not distributed).
 - `latency_ms` does **not** include network latency, database writes, external LLM summarization, Vision Runtime inference, or QCG execution because those dependencies are unconfigured/blocked locally.
-- `NewsIntelligenceService.process()` with real `en_core_web_sm==3.8.0` (`has_ner=True`, `n=25`): **`11.904 ms` mean, `21.196 ms` max** (vs `1.862 ms` blank fallback).
-- Production throughput / load / concurrency SLOs remain **UNVERIFIED**.
+- `NewsIntelligenceService.process()` with real `en_core_web_sm==3.8.0` (`has_ner=True`, `n=25`):
+  - AIML-01 (`2026-12-19`): **`11.904 ms` mean, `21.196 ms` max** (vs `1.862 ms` blank fallback).
+  - AIML-02 (`2026-12-21`, post-backfill removal & `MAL-003` check): **`10.656 ms` mean, `19.934 ms` max** (`sentiment_mean=0.193 ms`, `summarizer_mean=0.020 ms`, LOCAL).
+- Production throughput / load / concurrency SLOs (`100 → 500 → 1,000+` ramp) remain **BLOCKED / UNVERIFIED** pending staging provisioning (Owner: Ganesh Vishwakarma).

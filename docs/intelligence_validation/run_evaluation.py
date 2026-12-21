@@ -432,7 +432,12 @@ def run_all() -> Dict[str, Any]:
                 TextAdapter.extract(inp["content"].encode("utf-8"), "empty.txt")
                 actual = "ACCEPTED"
             elif kind == "missing_title_and_source":
-                out = nis.process({"title": inp["title"] or "", "content": inp["content"], "publication_date": ""})
+                out = nis.process({
+                    "title": inp.get("title"),
+                    "source": inp.get("source"),
+                    "content": inp["content"],
+                    "publication_date": "",
+                })
                 actual = f"PROCESSED_WITHOUT_ERROR: cat={out['classification']['primary_category']}"
                 ok = False  # accepted missing title/source without warning/error
             elif kind in ("invalid_timestamp", "naive_timestamp_no_tz"):

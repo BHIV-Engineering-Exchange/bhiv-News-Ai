@@ -39,3 +39,13 @@
 - **DEF-RET-01 & DEF-RET-02 FIXED** in `intelligence_query/query_engine.py`: added `_parse_iso_utc()` for timezone-aware UTC comparisons and removed empty-timestamp filter bypass.
 - Added regression test `test_filter_events_normalizes_mixed_timezones_and_rejects_empty_ts` in `intelligence_query/test_query_contract.py`.
 - Re-run results: `pytest -q intelligence_query/test_query_contract.py` → **`4 passed in 0.13s`**; `evaluation_results.json`: **`tz_bug=False`**.
+
+---
+
+## 5. Dated Update — 21 December 2026 (`BHIV-SAM-GUP-AIML-02`, CI-Runnable Suite)
+
+- **CI-runnable tests added:** `unified_tools_backend/tests/intelligence_quality/test_guptachar_and_retrieval.py` exercises `RET-001`–`RET-010`, `RES-001`–`RES-015`, Guptachar trace propagation blocks (`QuantumBridgeService` & `execute_quantum_bridge`), and mixed-timezone UTC normalization (`+05:30` vs `Z`) using `tmp_path` synthetic corpora (zero external dependencies).
+- **Verified results (LOCAL):**
+  - `intelligence_query/test_query_contract.py`: **`4 passed in 0.26s`**.
+  - `RET-001`–`RET-010`: **`10/10 exact`**, **`Precision@5 = 1.0000`** (`n=8` defined), **`Recall@5 = 1.0000`** (`n=8` defined), **`0` restricted leaks**, **`tz_bug = False`**.
+- **Limitation preserved:** Retrieval remains structured/exact-filter matching; full-text and semantic/embedding vector search remain unimplemented.

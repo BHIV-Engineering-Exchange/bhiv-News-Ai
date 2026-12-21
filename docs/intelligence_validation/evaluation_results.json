@@ -5,10 +5,10 @@
     "platform": "Windows-11-10.0.26300-SP0",
     "git": {
       "branch": "tanishka/intelligence-validation-dec2026",
-      "commit": "31382ba54000be764b40b0f368ff1780d8a389c1",
-      "short_commit": "31382ba"
+      "commit": "50c52d12d1828e649e307dcd2c43a72e379ab06a",
+      "short_commit": "50c52d1"
     },
-    "timestamp_utc": "2026-12-19T10:30:31.046447+00:00",
+    "timestamp_utc": "2026-12-21T10:09:49.286551+00:00",
     "vision_runtime_url_set": false,
     "bucket_url_set": false,
     "qcg_url_set": false,
@@ -851,32 +851,32 @@
     },
     "dates": {
       "tp": 1,
-      "fp": 24,
+      "fp": 0,
       "fn": 0,
-      "precision": 0.04,
+      "precision": 1.0,
       "recall": 1.0,
-      "f1": 0.0769
+      "f1": 1.0
     },
     "all_entities": {
       "tp": 19,
-      "fp": 27,
+      "fp": 3,
       "fn": 9,
-      "precision": 0.413,
+      "precision": 0.8636,
       "recall": 0.6786,
-      "f1": 0.5135
+      "f1": 0.76
     }
   },
   "summarizer": {
     "sample_size": 25,
     "mode": "extractive_fallback_only (broken os.environ.get keys in summarizer.py)",
     "mean_lexical_faithfulness": 1.0,
-    "mean_latency_ms": 0.024
+    "mean_latency_ms": 0.02
   },
   "latency_ms": {
-    "news_intelligence_service_mean": 14.527,
-    "news_intelligence_service_max": 23.2,
-    "sentiment_mean": 0.204,
-    "summarizer_mean": 0.024
+    "news_intelligence_service_mean": 10.656,
+    "news_intelligence_service_max": 19.934,
+    "sentiment_mean": 0.193,
+    "summarizer_mean": 0.02
   },
   "public_news_cases": [
     {
@@ -918,9 +918,7 @@
         "locations": [
           "India"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Sensex jumps on strong GDP and bank profit growth. India economy posted record stock market investment and bank revenue growth this quarter.",
       "status": "PASS"
@@ -943,9 +941,7 @@
           "Australia",
           "India"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "India wins ODI cricket match against Australia. The coach praised players after a thrilling BCCI tournament victory ahead of the ICC World Cup.",
       "status": "PASS"
@@ -966,9 +962,7 @@
           "Microsoft"
         ],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "OpenAI unveils new LLM tool for cybersecurity defense. Microsoft and Google researchers demonstrated artificial intelligence and machine learning cloud robotics software.",
       "status": "PASS"
@@ -986,9 +980,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Hospital expands vaccine treatment for virus outbreak. Doctors warned patients about seasonal disease risks and urgent medical health guidelines.",
       "status": "PASS"
@@ -1006,9 +998,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "University announces new scholarship and exam curriculum. Students and teachers welcomed the education reform across every college and school.",
       "status": "PASS"
@@ -1026,9 +1016,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Bollywood film director sets new box office record. The actor and producer celebrated the cinema movie release on OTT platforms with strong audience joy.",
       "status": "PASS"
@@ -1046,9 +1034,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Police arrest suspects in major fraud investigation. The court judge reviewed evidence of illegal crime and financial scam violence.",
       "status": "PASS"
@@ -1074,9 +1060,7 @@
           "Russia",
           "Ukraine"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "United Nations holds diplomatic talks on Ukraine war. Delegates from USA, China, Russia, Iran and Israel met for international foreign policy discussions.",
       "status": "PASS"
@@ -1094,9 +1078,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Heavy cyclone triggers flood warning and rainfall alert. Climate pollution and river flooding threatened forest wildlife across the coastal region.",
       "status": "PASS"
@@ -1119,9 +1101,7 @@
           "Hyderabad",
           "Telangana"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Chief Minister presents Telangana state budget. Cabinet ministers discussed assembly bills and public policy priorities in Hyderabad.",
       "status": "PASS"
@@ -1139,9 +1119,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Startup raises record finance round despite inflation fears. Company revenue improved while investors warned of market loss and weak demand risk.",
       "status": "PASS"
@@ -1159,9 +1137,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "FIFA football league coach wins championship trophy. The goal sealed a dramatic tournament win in the final match before the Olympics.",
       "status": "PASS"
@@ -1179,9 +1155,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Deep learning researchers advance RAG and AI safety. Software engineers tested cloud cybersecurity pipelines for enterprise artificial intelligence.",
       "status": "PASS"
@@ -1199,9 +1173,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "New COVID medical study reviews hospital treatment success. Doctors reported patient recovery improvement using updated vaccine medicine.",
       "status": "PASS"
@@ -1221,9 +1193,7 @@
           "National university"
         ],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "National university reforms exam policy for scholarship applicants. School teachers and college students reviewed the updated education curriculum.",
       "status": "PASS"
@@ -1243,9 +1213,7 @@
         "locations": [
           "Hollywood"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Hollywood cinema actor stars in music documentary film. The director premiered the movie on OTT streaming ahead of box office forecasts.",
       "status": "PASS"
@@ -1263,9 +1231,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "High court judge orders fresh police murder investigation. Arrests followed reports of illegal violence and fraud in the crime case.",
       "status": "PASS"
@@ -1287,9 +1253,7 @@
         "locations": [
           "China"
         ],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Diplomatic summit addresses international climate and trade. Representatives from China and USA met at the United Nations for foreign talks.",
       "status": "PASS"
@@ -1307,9 +1271,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Earthquake strikes mountain river valley amid weather warning. Emergency crews monitored forest landslides and severe rainfall flooding.",
       "status": "PASS"
@@ -1327,9 +1289,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Breaking: Cabinet faces urgent election crisis vote. Opposition MPs demanded an immediate parliament debate over the government bill.",
       "status": "PASS"
@@ -1347,9 +1307,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "RBI reports steady inflation and banking sector stability. Indian finance officials noted steady GDP expansion and industry investment.",
       "status": "PASS"
@@ -1367,9 +1325,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "IPL cricket player sets record run chase in league match. Fans celebrated the happy win as the team climbed the tournament table.",
       "status": "PASS"
@@ -1387,9 +1343,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Local bakery opens second cafe branch near central square. Customers sampled sourdough loaves and seasonal pastries during the morning opening.",
       "status": "PASS"
@@ -1407,9 +1361,7 @@
         "names": [],
         "organizations": [],
         "locations": [],
-        "dates": [
-          "December 15, 2026"
-        ]
+        "dates": []
       },
       "summary_short": "Short ambiguous headline. No domain keywords appear here.",
       "status": "PASS"
@@ -1737,7 +1689,7 @@
   },
   "malformed": {
     "sample_size": 10,
-    "passed": 9,
+    "passed": 10,
     "cases": [
       {
         "case_id": "MAL-001",
@@ -1757,8 +1709,8 @@
         "case_id": "MAL-003",
         "kind": "missing_title_and_source",
         "expect_error": true,
-        "actual": "PROCESSED_WITHOUT_ERROR: cat=Unclassified",
-        "status": "FAIL"
+        "actual": "REJECTED: ValueError: Invalid record: missing both 'title' and 'source' metadata",
+        "status": "PASS"
       },
       {
         "case_id": "MAL-004",
@@ -1813,7 +1765,7 @@
   },
   "conflicting": {
     "sample_size": 10,
-    "passed": 7,
+    "passed": 10,
     "cases": [
       {
         "case_id": "CON-001",
@@ -1851,9 +1803,9 @@
         "case_id": "CON-005",
         "kind": "location_conflict",
         "expected_conflict": true,
-        "actual_conflict": false,
-        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
-        "status": "FAIL"
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['location_inconsistency'], 'conflicting_fields': ['location'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
       },
       {
         "case_id": "CON-006",
@@ -1867,17 +1819,17 @@
         "case_id": "CON-007",
         "kind": "partial_or_numerical_conflict",
         "expected_conflict": true,
-        "actual_conflict": false,
-        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
-        "status": "FAIL"
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['semantic_contradiction'], 'conflicting_fields': ['prediction'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
       },
       {
         "case_id": "CON-008",
         "kind": "temporal_conflict",
         "expected_conflict": true,
-        "actual_conflict": false,
-        "detail": "details={'conflict_flag': False, 'conflict_types': [], 'conflicting_fields': [], 'conflict_count': 0, 'conflicting_event_count': 0}",
-        "status": "FAIL"
+        "actual_conflict": true,
+        "detail": "details={'conflict_flag': True, 'conflict_types': ['timeline_inconsistency'], 'conflicting_fields': ['event_date'], 'conflict_count': 1, 'conflicting_event_count': 2}",
+        "status": "PASS"
       },
       {
         "case_id": "CON-009",
@@ -2039,7 +1991,7 @@
       {
         "case_id": "MM-007",
         "kind": "satellite_valid",
-        "detail": "trace_id=SAM-5ff5f55e-4d1b-4393-8a9f-f4a90fda8744 replay=MISS",
+        "detail": "trace_id=SAM-e28dc1af-430e-41ef-aa19-13a5fe01bd40 replay=MISS",
         "status": "PASS"
       },
       {
@@ -2259,7 +2211,7 @@
     "status": "VERIFIED",
     "positive_valid": true,
     "positive_output": {
-      "id": "dcc7b988172693fd",
+      "id": "389b557cccae3264",
       "title": "OpenAI launched new AI software today",
       "summary_short": "OpenAI launched new AI software today. It promises strong growth and record success",
       "summary_medium": "OpenAI launched new AI software today. It promises strong growth and record success",
@@ -2267,7 +2219,7 @@
       "language": "en",
       "polarity": "positive",
       "tone": "joyful",
-      "timestamp": "2026-12-19T10:30:33.660061"
+      "timestamp": "2026-12-21T10:09:51.609264"
     },
     "empty_input_valid": false
   }

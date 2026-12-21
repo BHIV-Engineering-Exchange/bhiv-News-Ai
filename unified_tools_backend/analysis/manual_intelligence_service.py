@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
 import uuid
@@ -5,6 +6,10 @@ import uuid
 from analysis.news_intelligence_service import NewsIntelligenceService
 from analysis.text_chunker import TextChunker
 from runtime.replay_store import ReplayStore
+
+_ACTIVE_MANUAL_SOURCE: ContextVar[str] = ContextVar(
+    "_ACTIVE_MANUAL_SOURCE", default="operator"
+)
 
 
 class ManualIntelligenceService:
@@ -51,6 +56,7 @@ class ManualIntelligenceService:
             This prevents a huge document from being passed to
             spaCy/NER in a single operation.
         """
+        source = _ACTIVE_MANUAL_SOURCE.get()
         print(
             f"[SAMACHAR CHUNK DEBUG] Incoming intelligence text: "
             f"{len(content)} characters"
@@ -59,6 +65,7 @@ class ManualIntelligenceService:
         if len(content) <= self.nlp_chunk_threshold:
             intelligence_input = {
                 "title": "",
+                "source": source,
                 "content": content,
                 "publication_date": "",
             }
@@ -81,6 +88,7 @@ class ManualIntelligenceService:
             )
             intelligence_input = {
                 "title": "",
+                "source": source,
                 "content": chunk,
                 "publication_date": "",
             }
@@ -417,11 +425,11 @@ class ManualIntelligenceService:
         # Intelligence processing
         # --------------------------------------------------
 
-        intelligence_result = (
-            self._process_intelligence_text(
-                clean_content
-            )
-        )
+        source_token = _ACTIVE_MANUAL_SOURCE.set(clean_source)
+        try:
+            intelligence_result = self._process_intelligence_text(clean_content)
+        finally:
+            _ACTIVE_MANUAL_SOURCE.reset(source_token)
 
         # --------------------------------------------------
         # Canonical intelligence
