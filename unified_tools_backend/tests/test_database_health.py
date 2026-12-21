@@ -24,7 +24,7 @@ def test_health_reports_sqlite_connected(tmp_path, monkeypatch):
     database.init_db()
 
     with TestClient(app) as client:
-        resp = client.get("/health")
+        resp = client.get("/health")      
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "healthy"

@@ -238,3 +238,36 @@ def test_authenticated_samachar_route_rejects_missing_or_invalid_bearer(headers)
     assert response.status_code == 401
     expected_detail = "Invalid authentication token" if headers else "Authentication required"
     assert response.json()["detail"] == expected_detail
+
+
+def test_ingest_bucket_fallback_respects_env_guard(tmp_path, monkeypatch):
+    class FailingBucket:
+        def store_artifact(self, metadata):
+            raise RuntimeError("Invalid parent_hash")
+
+    temp = tmp_path / "uploads"
+    temp.mkdir()
+    monkeypatch.setenv("SAMACHAR_UPLOAD_TEMP_DIR", str(temp))
+    monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(tmp_path / "outputs"))
+    monkeypatch.setattr("main.BucketClient", FailingBucket)
+    ingest_client = TestClient(app, headers=_assurance_auth_headers())
+
+    # Default (unset) returns 500 BUCKET_PERSISTENCE_ERROR
+    monkeypatch.delenv("SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    resp_default = ingest_client.post("/api/ingest", files={"file": ("note.txt", b"Hello Samachar", "text/plain")})
+    assert resp_default.status_code == 500
+    assert resp_default.json()["error"]["code"] == "BUCKET_PERSISTENCE_ERROR"
+
+    # Opt-in in development succeeds with local_fallback metadata
+    monkeypatch.setenv("SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK", "true")
+    resp_dev = ingest_client.post("/api/ingest", files={"file": ("note.txt", b"Hello Samachar", "text/plain")})
+    assert resp_dev.status_code == 200, resp_dev.text
+    assert resp_dev.json()["bucket_artifact"]["status"] == "local_fallback"
+
+    # Blocked in production even if fallback flag is set
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    resp_prod = ingest_client.post("/api/ingest", files={"file": ("note.txt", b"Hello Samachar", "text/plain")})
+    assert resp_prod.status_code == 500
+    assert resp_prod.json()["error"]["code"] == "BUCKET_PERSISTENCE_ERROR"
+    assert list(temp.iterdir()) == []
