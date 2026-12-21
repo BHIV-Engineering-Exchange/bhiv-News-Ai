@@ -187,3 +187,31 @@ Bucket returned:
   }
 }
 
+
+
+---
+
+## 14 December 2026 — Samachar–QCG Audit Addendum
+
+The following handoff records the latest functional audit and QCG integration findings. It is separate from the earlier offline-runtime certification evidence.
+
+- **Audit handoff:** `handover/samachar_qcg_audit_handover_2026-12-14.md`
+- **Integration findings:** `test_results/integration_assurance_report.md`
+- **Quantum contract findings:** `test_results/quantum_contract_test_report.md`
+- **Guptachar boundary evidence:** `test_results/SAMACHAR_GUPTACHAR_ACTIVATION_REPORT_2026-12-09.md`
+
+**Status:** Focused Samachar regression tests passed (22/22). Complete Samachar-to-QCG-to-downstream-result integration remains unverified. P0 findings require owner review and closure.
+
+---
+
+## 15 December 2026 — SVACS Delivery Assurance Addendum
+
+The latest SVACS audit distinguishes producer-side contract validation from verified downstream delivery.
+
+- **SVACS delivery addendum:** `test_results/svacs_delivery_assurance_addendum_2026-12-15.md`
+- **Contract:** SVACS Intelligence Contract v1.0.0
+- **Focused regression result:** 26 passed, 0 failed.
+
+**Status:** Producer-side mapping and contract validation passed local tests. Direct SVACS submission and downstream acknowledgement remain unverified. The satellite production feed adapter remains `PENDING_CONTRACT`.
+
+This finding requires SVACS integration-owner review and closure evidence. It does not invalidate the local contract-validation results.

@@ -166,7 +166,10 @@ def require_read_access(request: Request) -> Optional[Dict[str, Any]]:
     """Allow guest/public reads in Option A, or require real user in Option B (BHIV_AUTH_STRICT=true)."""
     if is_strict_mode():
         return require_real_user(request)
-    return get_optional_user(request)
+    try:
+        return get_optional_user(request)
+    except HTTPException:
+        return None
 
 
 DEFAULT_GUPTACHAR_ROLES = {"admin", "superadmin", "guptachar", "strategic_intel", "analyst_cleared"}

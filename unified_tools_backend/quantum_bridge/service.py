@@ -16,6 +16,7 @@ from quantum_bridge.qcg_client import (
     QCGHardwareBlockedError,
     QCGUnavailableError,
     QCGValidationError,
+    extract_qcg_blocked_reason,
 )
 from quantum_bridge.translator import TranslationError, WorkloadTranslator
 from runtime.guptachar_boundary import is_public_retrieval_blocked
@@ -214,9 +215,13 @@ class QuantumBridgeService:
             qcg_response = qcg_payload.get("response") if isinstance(qcg_payload.get("response"), dict) else {}
             classification = str(qcg_response.get("classification") or "")
             execution_path = str(qcg_response.get("execution_path") or "")
-            if qcg_payload.get("status") == "FAILED" or execution_path == "BLOCKED" or classification == "BLOCKED":
+            explicit_blocked = extract_qcg_blocked_reason(qcg_payload)
+            if explicit_blocked is not None or qcg_payload.get("status") == "FAILED" or execution_path == "BLOCKED" or classification == "BLOCKED":
+                reason = explicit_blocked or f"QCG blocked execution: classification={classification}, execution_path={execution_path}"
                 raise QCGHardwareBlockedError(
-                    f"QCG blocked execution: classification={classification}, execution_path={execution_path}"
+                    reason,
+                    blocked_reason=reason,
+                    details=qcg_payload,
                 )
             if request.requires_live_hardware and classification != "QUANTUM_LIVE":
                 raise QCGHardwareBlockedError(

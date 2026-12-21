@@ -386,3 +386,93 @@ def test_http_endpoints_enforce_bhiv_auth_and_keep_classical_samachar_working(mo
     )
     assert classical_res.status_code == 200
     assert classical_res.json()["processing_trace"]["status"] == "SUCCESS"
+
+
+@pytest.mark.parametrize("fallback_acceptable", [True, False])
+def test_qcg_503_json_blocked_returns_explicit_blocked_status(monkeypatch, fallback_acceptable: bool):
+    blocked_reason = "No authenticated live IBM QPU backend available for workload"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/quantum/backends":
+            return httpx.Response(
+                200,
+                json={"backends": [{"name": "aer_simulator", "is_simulator": True, "available": True}]},
+            )
+        if request.url.path == "/quantum/validate":
+            return httpx.Response(200, json={"valid": True, "errors": []})
+        if request.url.path == "/hybrid/submit":
+            return httpx.Response(
+                503,
+                json={
+                    "status": "FAILED",
+                    "error": blocked_reason,
+                    "response": {
+                        "execution_path": "BLOCKED",
+                        "orchestrator_result": {
+                            "classified_result": {
+                                "blocked_reason": blocked_reason,
+                            }
+                        },
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    def fake_service():
+        return QuantumBridgeService(
+            qcg_client=QCGClient(
+                base_url="https://qsutra.blackholeinfiverse.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+            )
+        )
+
+    monkeypatch.setattr(main, "QuantumBridgeService", fake_service)
+    client = TestClient(main.app)
+    token = _make_token()
+    res = client.post(
+        "/api/v1/quantum/bridge",
+        json={
+            "workload_type": "SAMACHAR_SIGNAL_RANKING",
+            "signals": [s.model_dump() for s in _sample_signals()],
+            "requires_live_hardware": False,
+            "classical_fallback_acceptable": fallback_acceptable,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert res.status_code == 503
+    body = res.json()
+    assert body["status"] == "BLOCKED"
+    assert body["bridge_status"] == "BLOCKED"
+    assert body["execution_state"] == "BLOCKED"
+    assert body["blocked_reason"] == blocked_reason
+    assert body["error"]["message"] == blocked_reason
+
+
+def test_non_json_503_outage_triggers_classical_fallback():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/quantum/backends":
+            return httpx.Response(
+                200,
+                json={"backends": [{"name": "aer_simulator", "is_simulator": True, "available": True}]},
+            )
+        if request.url.path == "/quantum/validate":
+            return httpx.Response(200, json={"valid": True, "errors": []})
+        if request.url.path == "/hybrid/submit":
+            return httpx.Response(503, text="<html>503 Service Temporarily Unavailable</html>")
+        return httpx.Response(404)
+
+    mock_http = httpx.Client(transport=httpx.MockTransport(handler))
+    service = QuantumBridgeService(
+        qcg_client=QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http)
+    )
+    result = service.execute(
+        QuantumBridgeRequest(
+            workload_type="SAMACHAR_SIGNAL_RANKING",
+            signals=_sample_signals(),
+            requires_live_hardware=False,
+            classical_fallback_acceptable=True,
+        )
+    )
+    assert result["bridge_status"] == "CLASSICAL_FALLBACK"
+    assert result["qcg"]["classification"] == "CLASSICAL_FALLBACK"
+    assert result["qcg"]["counts"] is None

@@ -1,5 +1,12 @@
 import { bhivFetch } from './bhivFetch'
 
+const API_BASE = (
+  process.env.NEXT_PUBLIC_NOOPUR_API_BASE ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  'http://localhost:8000'
+).replace(/\/$/, '')
+
 export interface SavedNewsItem {
   id: string
   title: string
@@ -60,7 +67,7 @@ export function saveScrapedNews(scrapedData: any, url: string): SavedNewsItem | 
       relatedVideos: extractRelatedVideos(scrapedData)
     }
 
-    bhivFetch('/api/scraped-news', {
+    bhivFetch(`${API_BASE}/api/scraped-news`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(newsItem)
@@ -79,9 +86,25 @@ export function saveScrapedNews(scrapedData: any, url: string): SavedNewsItem | 
 
 export async function getSavedNews(): Promise<SavedNewsItem[]> {
   try {
-    const response = await bhivFetch('/api/scraped-news')
+    const response = await bhivFetch(`${API_BASE}/api/scraped-news`)
+    if (!response.ok) return []
     const data = await response.json()
-    return data.success ? data.data : []
+    if (!data.success || !Array.isArray(data.data)) return []
+    return data.data
+      .map((row: any) => {
+        if (typeof row?.content === 'string' && row.content.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(row.content)
+            if (parsed && typeof parsed === 'object') {
+              return { ...row, ...parsed, id: String(parsed.id || row.id), url: String(parsed.url || row.url || '') }
+            }
+          } catch {
+            // keep raw row
+          }
+        }
+        return row
+      })
+      .filter((row: any) => row?.origin !== 'rss_feed')
   } catch {
     return []
   }
@@ -89,9 +112,10 @@ export async function getSavedNews(): Promise<SavedNewsItem[]> {
 
 export async function removeSavedNews(id: string): Promise<boolean> {
   try {
-    const response = await bhivFetch(`/api/scraped-news?id=${id}`, { method: 'DELETE' })
+    const response = await bhivFetch(`${API_BASE}/api/scraped-news?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+    if (!response.ok) return false
     const data = await response.json()
-    return data.success
+    return Boolean(data.success)
   } catch {
     return false
   }

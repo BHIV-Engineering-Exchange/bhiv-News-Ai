@@ -4,9 +4,9 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Header from '@/components/Header'
 import BackendStatus from '@/components/BackendStatus'
-import { checkBackendHealth, getSankalpFeed, type SankalpItem } from '@/lib/api'
-import { getSavedNews, removeSavedNews, SavedNewsItem } from '@/lib/newsStorage'
-import { Search, Filter, TrendingUp, Clock, Globe, Newspaper, Trash2, PlayCircle, X, Trophy, Landmark, Siren, Plane, UtensilsCrossed } from 'lucide-react'
+import { checkBackendHealth, getSamacharNewsFeed, type NewsFeedItem } from '@/lib/api'
+import { getSavedNews, removeSavedNews } from '@/lib/newsStorage'
+import { Search, Filter, TrendingUp, Clock, Globe, Newspaper, Trash2, PlayCircle, X, Trophy, Landmark, Siren, Plane, UtensilsCrossed, RefreshCw } from 'lucide-react'
 
 interface NewsItem {
   id: string
@@ -19,13 +19,7 @@ interface NewsItem {
   publishedAt: string
   readTime?: string
   isScraped?: boolean
-  // Sankalp integration fields
-  script?: string
-  tone?: string
-  audio_path?: string
-  priority_score?: number
-  trend_score?: number
-  audio_duration?: number
+  origin?: 'rss_feed' | 'scraped_db' | 'output_store'
   relatedVideos?: Array<{
     title?: string
     url?: string
@@ -41,6 +35,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [newsItems, setNewsItems] = useState<NewsItem[]>([])
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [activeVideo, setActiveVideo] = useState<{
     article: NewsItem
     video: NonNullable<NewsItem['relatedVideos']>[number]
@@ -98,66 +93,48 @@ export default function Home() {
     }
   }
 
-  const loadNewsFeed = async () => {
-    // Try to load from Sankalp first
-    let sankalpItems: NewsItem[] = []
+  const loadNewsFeed = async (forceRefresh = false) => {
+    if (forceRefresh) {
+      setIsRefreshing(true)
+    }
+    let feedItems: NewsItem[] = []
     try {
-      // Only log once per session to reduce console spam
-      if (!(window as any).__sankalpLoadLogged) {
-        console.log('📰 Loading from Sankalp...')
-        ;(window as any).__sankalpLoadLogged = true
-      }
-      const sankalpFeed = await getSankalpFeed()
-      sankalpItems = sankalpFeed.items.map((item: SankalpItem) => {
-        const newsItem = {
+      const feed = await getSamacharNewsFeed({ refresh: forceRefresh, limit: 60 })
+      feedItems = feed.items.map((item: NewsFeedItem) => {
+        const descriptionText =
+          typeof item.description === 'string' && item.description
+            ? item.description
+            : (item.summary || item.summary_medium || item.summary_short || '')
+        const rawUrl = String(item.url || item.id || '')
+        return {
           id: item.id || `item-${Date.now()}-${Math.random()}`,
-          title: typeof item.title === 'string' ? item.title : (typeof item.script === 'string' ? item.script.substring(0, 100) : 'Untitled'),
-          description: typeof item.script === 'string' ? item.script : (item.summary_medium || item.summary_short || ''),
-          url: item.id || '', // Use id as URL since it's URL-based
-          source: extractSourceFromUrl(item.id || ''),
-          category: item.category || 'general',
-          publishedAt: item.timestamp ? formatTimeAgo(item.timestamp) : 'Recently',
-          readTime: item.audio_duration ? `${Math.ceil(item.audio_duration)}s audio` : undefined,
-          // Sankalp fields
-          script: typeof item.script === 'string' ? item.script : '',
-          tone: typeof item.tone === 'string' ? item.tone : '',
-          audio_path: typeof item.audio_path === 'string' ? item.audio_path : '',
-          priority_score: typeof item.priority_score === 'number' ? item.priority_score : 0,
-          trend_score: typeof item.trend_score === 'number' ? item.trend_score : 0,
-          audio_duration: typeof item.audio_duration === 'number' ? item.audio_duration : 0,
-          isScraped: false // Mark as from Sankalp
+          title: typeof item.title === 'string' && item.title ? item.title : 'Untitled',
+          description: String(descriptionText),
+          url: rawUrl,
+          source: typeof item.source === 'string' && item.source ? item.source : extractSourceFromUrl(rawUrl),
+          category: (item.category || 'general').toLowerCase(),
+          imageUrl: item.imageUrl,
+          publishedAt: (item.publishedAt || item.timestamp)
+            ? formatTimeAgo(String(item.publishedAt || item.timestamp))
+            : 'Recently',
+          readTime: item.readTime,
+          origin: item.origin || 'rss_feed',
+          isScraped: item.origin === 'scraped_db',
         }
-        // Final safety check - ensure title and description are strings
-        if (typeof newsItem.title !== 'string') newsItem.title = 'Untitled'
-        if (typeof newsItem.description !== 'string') newsItem.description = ''
-        return newsItem
       })
-      console.log('✅ Sankalp feed loaded:', sankalpItems.length, 'items')
-    } catch (error) {
-      // Suppress repeated error messages
-      if (!(error as any).__logged) {
-        console.warn('⚠️ Failed to load Sankalp feed (backend may be offline)')
-        ;(error as any).__logged = true
+    } catch {
+      feedItems = []
+    } finally {
+      if (forceRefresh) {
+        setIsRefreshing(false)
       }
     }
 
-    const finalNews = sankalpItems
+    const saved = mapSavedItemsToNews(await getSavedNews())
+    const finalNews = mergeByUrl([...saved, ...feedItems])
 
-    // CRITICAL: Sanitize all items to ensure they have valid title and description
-    const sanitizedNews = finalNews.map(item => ({
-      ...item,
-      id: item.id || `item-${Date.now()}-${Math.random()}`,
-      title: String(item.title || 'Untitled'),
-      description: String(item.description || ''),
-      url: String(item.url || item.id || ''),
-      category: String(item.category || 'general'),
-      source: String(item.source || 'Unknown'),
-      publishedAt: String(item.publishedAt || 'Recently'),
-    }))
-
-    // Filter out deleted articles
     const deleted = JSON.parse(localStorage.getItem('deleted_articles') || '[]')
-    const filtered = sanitizedNews.filter(item => !deleted.includes(item.id))
+    const filtered = finalNews.filter(item => !deleted.includes(item.id))
 
     setNewsItems(filtered)
   }
@@ -239,7 +216,15 @@ export default function Home() {
           <p className="text-gray-400 text-lg">
             Browse the latest news from trusted sources worldwide. Scraped articles appear first. Click any article to analyze it with AI.
           </p>
-          <div className="mt-4">
+          <div className="mt-4 flex items-center space-x-4">
+            <button
+              onClick={() => void loadNewsFeed(true)}
+              disabled={isRefreshing}
+              className="inline-flex items-center space-x-2 px-3 py-1.5 bg-purple-600/30 hover:bg-purple-600/50 border border-purple-400/40 rounded-lg text-xs font-medium text-purple-200 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{isRefreshing ? 'Refreshing RSS...' : 'Refresh Feed'}</span>
+            </button>
             <button
               onClick={async () => {
                 if (confirm('Clear all saved news?')) {
@@ -341,18 +326,6 @@ export default function Home() {
                     <span className="px-2 py-0.5 bg-blue-500/20 text-blue-400 text-xs font-semibold rounded-full capitalize">
                       {news.category || 'general'}
                     </span>
-                    {/* Sankalp scores */}
-                    {news.priority_score !== undefined && news.priority_score > 0 && (
-                      <span className="px-2 py-0.5 bg-green-500/20 text-green-400 text-xs font-semibold rounded-full" title="Priority Score">
-                        ⭐ {Math.round(news.priority_score * 100)}%
-                      </span>
-                    )}
-                    {news.trend_score !== undefined && news.trend_score > 0.5 && (
-                      <span className="px-2 py-0.5 bg-orange-500/20 text-orange-400 text-xs font-semibold rounded-full flex items-center" title="Trending">
-                        <TrendingUp className="w-3 h-3 mr-1" />
-                        {Math.round(news.trend_score * 100)}%
-                      </span>
-                    )}
                   </div>
                   <div className="flex items-center space-x-2">
                     <span className="text-xs text-gray-500">{news.publishedAt}</span>
@@ -379,10 +352,8 @@ export default function Home() {
 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-3">
-                    {news.tone && (
-                      <span className="text-xs text-gray-500 capitalize" title="Tone">
-                        🎭 {news.tone}
-                      </span>
+                    {news.readTime && (
+                      <span className="text-xs text-gray-500">{news.readTime}</span>
                     )}
                   </div>
                   <div className="flex items-center space-x-3">
@@ -589,25 +560,18 @@ function formatTimeAgo(timestamp: string): string {
 function mapSavedItemsToNews(items: any[]): NewsItem[] {
   return items.map(item => ({
     id: item.id || `item-${Date.now()}-${Math.random()}`,
-    title: typeof item.title === 'string' ? item.title : (item.script?.substring(0, 100) || 'Untitled'),
-    description: typeof item.script === 'string' ? item.script :
-      (typeof item.description === 'string' ? item.description :
-        (typeof item.description === 'object' && (item.description as any)?.text) ? (item.description as any).text :
-          'No description available'),
-    url: String(item.url || item.id || ''), // Use id as URL fallback, ensure it's a string
+    title: typeof item.title === 'string' ? item.title : 'Untitled',
+    description: typeof item.description === 'string' ? item.description :
+      (typeof item.description === 'object' && (item.description as any)?.text) ? (item.description as any).text :
+        'No description available',
+    url: String(item.url || item.id || ''),
     source: typeof item.source === 'string' ? item.source : extractSourceFromUrl(String(item.id || '')),
     category: typeof item.category === 'string' ? item.category : 'general',
     imageUrl: item.imageUrl,
     publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt : 'Recently',
-    readTime: item.audio_duration ? `${Math.ceil(item.audio_duration)}s audio` : (typeof item.readTime === 'string' ? item.readTime : undefined),
+    readTime: typeof item.readTime === 'string' ? item.readTime : undefined,
     isScraped: true,
-    // Sankalp fields
-    script: typeof item.script === 'string' ? item.script : '',
-    tone: typeof item.tone === 'string' ? item.tone : '',
-    audio_path: typeof item.audio_path === 'string' ? item.audio_path : '',
-    priority_score: typeof item.priority_score === 'number' ? item.priority_score : 0,
-    trend_score: typeof item.trend_score === 'number' ? item.trend_score : 0,
-    audio_duration: typeof item.audio_duration === 'number' ? item.audio_duration : 0,
+    origin: 'scraped_db',
     relatedVideos: item.relatedVideos
   }))
 }

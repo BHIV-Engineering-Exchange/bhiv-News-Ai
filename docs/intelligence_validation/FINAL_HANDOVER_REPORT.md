@@ -105,7 +105,8 @@ Dataset breakdown: `public_news=25`, `synthetic_restricted=15`, `duplicates=10`,
 - **PostgreSQL `DATABASE_URL` / `DIRECT_URL` unset locally:** Next.js Prisma route `GET /api/scraped-news` returns `500` (read-only `/feed` is unaffected; `DELETE` in `app/feed/page.tsx` hits Prisma).
 - **Interactive browser popup flow & Option B (`BHIV_AUTH_STRICT=true`) live check:** Pending manual/browser validation.
 - **Security notes (external repo, unmodified):** `blackhole_auth` uses email-only login (no password check) and tracks `backend/.env` with a literal `JWT_SECRET`; `LoginPage.jsx` does not auto-redirect on `?redirect=...` in full-page mode.
-- **All other external items unchanged:** `BUCKET_URL`, `CYBER_KAVACH_URL`, `MONGODB_URL`, `UNIGURU_URL`, IBM Cloud QPU (`live_qpu_available: false`), unwired `TANTRA`/`VAJRA`/`InsightFlow`/`MASTERDB`, `audit/samachar-qcg-p0-fixes` (`df4c199`), and `BHIV_Tanishka_Intelligence_Validation_Task.pdf`.
+- **All other external items unchanged:** `BUCKET_URL`, `CYBER_KAVACH_URL`, `MONGODB_URL`, `UNIGURU_URL`, IBM Cloud QPU (`live_qpu_available: false`), unwired `TANTRA`/`VAJRA`/`InsightFlow`/`MASTERDB`, and `BHIV_Tanishka_Intelligence_Validation_Task.pdf`.
+- **PR #12 integration update (21 Dec 2026):** `audit/samachar-qcg-p0-fixes` (`df4c199`) has been **merged into `origin/main` (`954bd10`)** and integrated into this branch via merge with `origin/main` (`625abed`), preserving upstream PR #12 live-hardware provenance/503 fixes alongside **DEF-SEC-01/02/03/04**. The separate `bhiv-News-Ai-quantum-audit/` worktree remains untouched.
 
 ## 8. Exact Reproduction Commands
 

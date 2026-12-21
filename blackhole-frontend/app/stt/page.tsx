@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Header from '@/components/Header'
+import ProtectedRoute from '@/components/ProtectedRoute'
+import { useAuth } from '@/lib/auth'
 import {
   AlertCircle,
   CheckCircle,
@@ -32,7 +34,8 @@ type TranscriptionResult = {
   [key: string]: unknown
 }
 
-const AUDIO_API_URL = process.env.VITE_STT_API_URL || 'http://163.128.209.18:8020'
+const SUPPORTED_EXTENSIONS = ['mp3', 'wav', 'm4a', 'webm', 'ogg', 'flac']
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 function formatTime(value: unknown) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '--:--'
@@ -47,18 +50,31 @@ function formatDuration(value: unknown) {
 }
 
 export default function STTPage() {
+  const { openSignInPopup } = useAuth()
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [result, setResult] = useState<TranscriptionResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [isCopied, setIsCopied] = useState(false)
+  const [sttStatus, setSttStatus] = useState<'checking' | 'online' | 'unavailable'>('checking')
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const recordingStreamRef = useRef<MediaStream | null>(null)
   const recordingChunksRef = useRef<Blob[]>([])
 
   useEffect(() => {
+    let active = true
+    fetch('/api/v1/stt/health', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return
+        setSttStatus(data?.status === 'online' ? 'online' : 'unavailable')
+      })
+      .catch(() => {
+        if (active) setSttStatus('unavailable')
+      })
     return () => {
+      active = false
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
     }
   }, [])
@@ -79,9 +95,9 @@ export default function STTPage() {
     }
 
     const extension = file.name.split('.').pop()?.toLowerCase()
-    if (!extension || !['mp3', 'wav'].includes(extension)) {
+    if (!extension || !SUPPORTED_EXTENSIONS.includes(extension)) {
       setSelectedFile(null)
-      setError('Unsupported audio format. Choose an MP3 or WAV file.')
+      setError('Unsupported audio format. Choose an MP3, WAV, M4A, WEBM, OGG, or FLAC file.')
       event.target.value = ''
       return
     }
@@ -89,6 +105,13 @@ export default function STTPage() {
     if (file.size === 0) {
       setSelectedFile(null)
       setError('The selected audio file is empty.')
+      event.target.value = ''
+      return
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setSelectedFile(null)
+      setError('Audio file exceeds the 25 MB limit.')
       event.target.value = ''
       return
     }
@@ -137,7 +160,7 @@ export default function STTPage() {
   const handleTranscribe = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!selectedFile) {
-      setError('Choose an MP3 or WAV file, or record audio before transcribing.')
+      setError('Choose an audio file (MP3, WAV, M4A, WEBM, OGG, FLAC), or record audio before transcribing.')
       return
     }
 
@@ -149,18 +172,33 @@ export default function STTPage() {
     try {
       const formData = new FormData()
       formData.append('audio', selectedFile)
-      const response = await fetch(`${AUDIO_API_URL}/api/v1/transcribe`, {
+      const response = await fetch('/api/v1/stt/transcribe', {
         method: 'POST',
+        credentials: 'include',
         body: formData,
       })
       const payload: unknown = await response.json().catch(() => null)
 
+      if (response.status === 401 || response.status === 403) {
+        const signedIn = await openSignInPopup()
+        if (!signedIn) {
+          throw new Error('Please sign in via BHIV Auth to transcribe audio.')
+        }
+        throw new Error('Signed in — please click Transcribe audio again.')
+      }
+
       if (!response.ok) {
-        const detail = payload && typeof payload === 'object' && 'detail' in payload
-          ? (payload as { detail?: unknown }).detail
-          : payload && typeof payload === 'object' && 'message' in payload
-            ? (payload as { message?: unknown }).message
+        const nestedErr =
+          payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error?: unknown }).error === 'object'
+            ? ((payload as { error?: { message?: unknown } }).error?.message ?? null)
             : null
+        const detail =
+          nestedErr ??
+          (payload && typeof payload === 'object' && 'detail' in payload
+            ? (payload as { detail?: unknown }).detail
+            : payload && typeof payload === 'object' && 'message' in payload
+              ? (payload as { message?: unknown }).message
+              : null)
         throw new Error(typeof detail === 'string' ? detail : `Transcription failed with status ${response.status}.`)
       }
 
@@ -199,8 +237,9 @@ export default function STTPage() {
   }
 
   return (
+    <ProtectedRoute>
     <div className="min-h-screen">
-      <Header backendStatus="online" />
+      <Header backendStatus={sttStatus === 'online' ? 'online' : 'offline'} />
       <main className="container mx-auto px-6 py-8">
         <div className="mx-auto max-w-5xl">
           <div className="mb-8 text-center">
@@ -213,8 +252,13 @@ export default function STTPage() {
 
           <div className="grid gap-6 lg:grid-cols-2">
             <section className="glass-effect rounded-2xl border border-white/10 p-6">
-              <h2 className="mb-2 text-xl font-semibold text-white">Audio input</h2>
-              <p className="mb-6 text-sm text-gray-400">Supported uploads: MP3 and WAV.</p>
+              <div className="mb-2 flex items-center justify-between">
+                <h2 className="text-xl font-semibold text-white">Audio input</h2>
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${sttStatus === 'online' ? 'bg-green-500/20 text-green-300' : sttStatus === 'checking' ? 'bg-yellow-500/20 text-yellow-300' : 'bg-red-500/20 text-red-300'}`}>
+                  {sttStatus === 'online' ? 'STT Online' : sttStatus === 'checking' ? 'Checking STT...' : 'STT Unavailable'}
+                </span>
+              </div>
+              <p className="mb-6 text-sm text-gray-400">Supported uploads: MP3, WAV, M4A, WEBM, OGG, and FLAC (max 25 MB).</p>
 
               <form onSubmit={handleTranscribe} className="space-y-5">
                 <label
@@ -228,7 +272,7 @@ export default function STTPage() {
                   <span className="mt-2 text-xs text-gray-400">
                     {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB selected` : 'Click to browse your device'}
                   </span>
-                  <input id="stt-audio" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" onChange={handleFileChange} className="sr-only" />
+                  <input id="stt-audio" type="file" accept=".mp3,.wav,.m4a,.webm,.ogg,.flac,audio/*" onChange={handleFileChange} className="sr-only" />
                 </label>
 
                 <div className="flex items-center gap-3">
@@ -314,5 +358,6 @@ export default function STTPage() {
         </div>
       </main>
     </div>
+    </ProtectedRoute>
   )
 }

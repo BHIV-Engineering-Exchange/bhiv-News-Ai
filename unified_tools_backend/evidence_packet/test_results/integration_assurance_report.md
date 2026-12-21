@@ -69,3 +69,41 @@ The suite prints request and response JSON for synthetic requests without loggin
 | P1 | Quantum Runtime owner and MDU | Confirm supported dispatch versions and backend selection rules. Obtain physical IBM access before reporting hardware evidence. |
 | P1 | TANTRA, VAJRA, Bucket and InsightFlow owners, coordinated by Ganesh | Provide approved Samachar staging handoffs. Repeat with real TANTRA input, authorized VAJRA receipt, production-like Bucket storage/retrieval, and Samachar telemetry correlated to the same trace. |
 | P1 | Vision/SVACS and satellite owners, with Ishan | Run the approved Vision/SVACS consumer and production satellite paths with synthetic data. |
+
+## Addendum — 14 December 2026: Samachar and QCG audit
+
+### Samachar Bridge and Guptachar focused validation
+
+The focused test run used Python 3.12.10 and pytest 9.0.3:
+
+- `tests/test_quantum_bridge.py`: 18 passed.
+- `tests/test_guptachar_boundary.py`: 4 passed.
+- Combined result: **22 passed, 0 failed**, one Starlette/AnyIO deprecation warning.
+
+The tests cover restricted Guptachar export rejection, fail-closed public classification, invocation evidence validation, fallback behavior, hardware-required fallback restrictions, public-query isolation and Guptachar authorization.
+
+The Bridge router is mounted in the Samachar application. However, repository inspection did not establish a separate production workflow caller or downstream result consumer. Therefore, router availability and passing endpoint tests must not be represented as proof of complete Samachar-to-QCG-to-result integration.
+
+### Bridge execution limitation
+
+The current Bridge implementation does not accept and preserve a verified `QUANTUM_LIVE` success response as a completed quantum result. Its current handling rejects unverified execution responses and falls back or blocks according to policy. A positive verified-live response acceptance test remains outstanding.
+
+### QCG local HTTP contract findings
+
+A local QCG instance was tested on loopback. Its health endpoint returned HTTP 200 and reported a healthy orchestrator, a local Aer provider, zero live hardware providers, and no live quantum execution capability.
+
+Three direct HTTP contract discrepancies were observed:
+
+1. A live-hardware-required request with fallback allowed returned HTTP 200 and `SUCCESS`, while reporting classical fallback.
+2. A live-hardware-required request with fallback forbidden returned HTTP 200 and `SUCCESS`, despite the execution path being `BLOCKED`.
+3. An explicitly invalid backend selection returned HTTP 200 and `SUCCESS`, silently using classical fallback.
+
+These observations indicate that the top-level invocation status and backend-selection behavior do not reliably enforce the requested execution constraints. They require correction and retesting by the QCG owner.
+
+### Hardware evidence limitation
+
+No physical IBM QPU execution was verified. The local environment reported no live hardware provider, and simulator execution must not be described as physical quantum hardware execution.
+
+### Updated closure status
+
+The Samachar security-boundary and focused Bridge regression tests pass. The end-to-end Samachar-to-QCG-to-downstream-result workflow remains unverified. The outstanding P0 items are the Bridge live-success contract, approved production ingress/problem schema/result consumer, and QCG hardware-only and blocked-status enforcement.

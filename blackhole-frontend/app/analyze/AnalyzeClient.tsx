@@ -64,6 +64,7 @@ interface AnalyzeClientProps {
 export default function AnalyzeClient({ initialUrl }: AnalyzeClientProps) {
   const [backendStatus, setBackendStatus] = useState<'online' | 'offline' | 'checking'>('checking')
   const [analysisResults, setAnalysisResults] = useState<WorkflowResult['data'] | null>(null)
+  const [analysisError, setAnalysisError] = useState<string | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [currentStep, setCurrentStep] = useState(0)
   const [analyzedUrl, setAnalyzedUrl] = useState<string>('')
@@ -181,6 +182,7 @@ export default function AnalyzeClient({ initialUrl }: AnalyzeClientProps) {
     setAnalyzedUrl(url);
     setIsAnalyzing(true);
     setAnalysisResults(null);
+    setAnalysisError(null);
     setCurrentStep(0);
 
     try {
@@ -188,11 +190,12 @@ export default function AnalyzeClient({ initialUrl }: AnalyzeClientProps) {
       if (results.success && results.data) {
         handleAnalysisComplete(results.data);
       } else {
-        console.error('Analysis failed:', results.message);
+        setAnalysisError(results.message || 'Analysis failed. Please verify the URL and try again.');
         setIsAnalyzing(false);
       }
     } catch (error) {
-      console.error('Analysis failed:', error);
+      const msg = error instanceof Error ? error.message : 'Analysis failed.';
+      setAnalysisError(msg);
       setIsAnalyzing(false);
     }
   };
@@ -228,6 +231,18 @@ export default function AnalyzeClient({ initialUrl }: AnalyzeClientProps) {
                     verification, summarization, and related video content.
                   </p>
                 </div>
+
+                {analysisError && (
+                  <div className="mb-6 p-4 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 flex items-center justify-between gap-4">
+                    <div className="text-sm">{analysisError}</div>
+                    <button
+                      onClick={() => setAnalysisError(null)}
+                      className="text-xs px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-100"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
 
                 {/* News Analysis Card */}
                 <NewsAnalysisCard
@@ -296,7 +311,7 @@ export default function AnalyzeClient({ initialUrl }: AnalyzeClientProps) {
                     }))
                   : feedVideos
               }
-              title={analysisResults ? 'Related Videos' : feedVideos.length > 0 ? 'News Feed Videos' : 'Demo Videos'}
+              title={analysisResults ? 'Related Videos' : feedVideos.length > 0 ? 'News Feed Videos' : 'Related Videos'}
             />
           </div>
         </div>

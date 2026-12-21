@@ -276,42 +276,18 @@ def _verify_guptachar_local_bearer(credentials: HTTPAuthorizationCredentials):
 def optional_security(request: Request):
     return get_optional_user(request)
 
-# Mount Sankalp data directory for static files (audio, reports)
-try:
-    # Go up one level from unified_tools_backend to project root, then into sankalp-insight-node
-    sankalp_base = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "sankalp-insight-node"))
-    
-    # Serve /data (for audio files)
-    data_dir = os.path.join(sankalp_base, "data")
-    if os.path.exists(data_dir):
-        app.mount("/data", StaticFiles(directory=data_dir), name="data")
-        print(f"✅ Mounted /data -> {data_dir}")
-    else:
-        print(f"⚠️ Could not mount /data: Directory not found at {data_dir}")
+# Native Samachar feed & intelligence endpoints do not depend on external sankalp-insight-node exports.
 
-    # Serve /exports (for weekly_report.json)
-    exports_dir = os.path.join(sankalp_base, "exports")
-    if os.path.exists(exports_dir):
-        app.mount("/exports", StaticFiles(directory=exports_dir), name="exports")
-        print(f"✅ Mounted /exports -> {exports_dir}")
-    else:
-        print(f"⚠️ Could not mount /exports: Directory not found at {exports_dir}")
-        
-except Exception as e:
-    print(f"❌ Error mounting static files: {e}")
+from analysis.llm_client import SamacharLLMClient, _clean_secret
 
-# Environment variables
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY") if os.getenv("ENABLE_OPENAI", "0") == "1" else None
-GROK_API_KEY = os.getenv("GROK_API_KEY") if os.getenv("ENABLE_GROK", "0") == "1" else None
-SERPER_API_KEY = os.getenv("SERPER_API_KEY")
-# Use ngrok Ollama endpoint; override OLLAMA_BASE_URL with your ngrok URL
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", " https://249b3496e9d6.ngrok-free.app ")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
-# Blackhole Infiverse LLP Custom LLM Service (fallback option)
-BLACKHOLE_LLM_URL = os.getenv("BLACKHOLE_LLM_URL", "https://d52770bec07e.ngrok-free.app")
+# Environment variables (sanitized; no stale hardcoded tunnel defaults)
+OPENAI_API_KEY = _clean_secret(os.getenv("OPENAI_API_KEY")) if os.getenv("ENABLE_OPENAI", "0") == "1" else None
+GROK_API_KEY = _clean_secret(os.getenv("GROK_API_KEY")) if os.getenv("ENABLE_GROK", "0") == "1" else None
+SERPER_API_KEY = _clean_secret(os.getenv("SERPER_API_KEY"))
+BLACKHOLE_LLM_URL = _clean_secret(os.getenv("BLACKHOLE_LLM_URL")) or ""
 BLACKHOLE_LLM_MODEL = os.getenv("BLACKHOLE_LLM_MODEL", "llama3.1")
-YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
-TWITTER_BEARER_TOKEN = os.getenv("TWITTER_BEARER_TOKEN")
+YOUTUBE_API_KEY = _clean_secret(os.getenv("YOUTUBE_API_KEY"))
+TWITTER_BEARER_TOKEN = _clean_secret(os.getenv("TWITTER_BEARER_TOKEN"))
 
 # Helper Functions
 
@@ -528,196 +504,57 @@ class PromptService:
             extra_context = (request.additional_context or "").strip()
             context_line = f"Additional context: {extra_context}" if extra_context else ""
 
-            # Try Grok XAI first
-            if GROK_API_KEY:
-                try:
-                    system_goal = (
-                        "You are an expert prompt engineer. Your job is to craft a single, high-quality prompt that, when given to an AI model, produces excellent results."
-                    )
-                    user_spec = (
-                        f"Create a top-tier prompt for the following task.\n"
-                        f"Task type: {request.task_type}\n"
-                        f"Subject: {request.subject}\n"
-                        f"Tone: {request.tone}\n"
-                        f"Style: {request.style}\n"
-                        f"Desired response length: {request.length}\n"
-                        f"{context_line}\n\n"
-                        f"Guidelines:\n"
-                        f"- Be clear and specific.\n"
-                        f"- Ask the model to think step-by-step when appropriate.\n"
-                        f"- Include constraints and success criteria.\n"
-                        f"- {include_examples_text}\n"
-                        f"- Output only the final prompt text, no extra commentary."
-                    )
+            system_goal = (
+                "You are an expert prompt engineer. Craft a single, high-quality prompt that produces accurate, structured output."
+            )
+            user_spec = (
+                f"Create a top-tier prompt for the following task.\n"
+                f"Task type: {request.task_type}\n"
+                f"Subject: {request.subject}\n"
+                f"Tone: {request.tone}\n"
+                f"Style: {request.style}\n"
+                f"Desired response length: {request.length}\n"
+                f"{context_line}\n\n"
+                f"Guidelines:\n"
+                f"- Be clear and specific.\n"
+                f"- Ask the model to think step-by-step when appropriate.\n"
+                f"- Include constraints and success criteria.\n"
+                f"- {include_examples_text}\n"
+                f"- Output only the final prompt text, no extra commentary."
+            )
 
-                    async with httpx.AsyncClient(timeout=20.0) as client:
-                        resp = await client.post(
-                            "https://api.x.ai/v1/chat/completions",
-                            headers={
-                                "Authorization": f"Bearer {GROK_API_KEY}",
-                                "Content-Type": "application/json"
-                            },
-                            json={
-                                "model": "grok-beta",
-                                "messages": [
-                                    {"role": "system", "content": system_goal},
-                                    {"role": "user", "content": user_spec}
-                                ],
-                                "temperature": 0.3,
-                                "max_tokens": 512
-                            }
-                        )
+            llm_result = await SamacharLLMClient.complete_text(
+                system_prompt=system_goal,
+                user_prompt=user_spec,
+                max_tokens=512,
+                temperature=0.3,
+                timeout=20.0,
+            )
+            if llm_result and llm_result.get("text"):
+                prompt_text = llm_result["text"].strip()
+                suggestions = []
+                if not extra_context:
+                    suggestions.append("Consider adding more context or constraints for better specificity.")
+                if request.length == "short":
+                    suggestions.append("If you need more depth, try length='medium' or 'detailed'.")
+                if request.task_type in {"analysis", "research"}:
+                    suggestions.append("Ask the model to cite assumptions and outline reasoning steps.")
 
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            prompt_text = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-
-                            if prompt_text:
-                                metadata = {
-                                    "task_type": request.task_type,
-                                    "tone": request.tone,
-                                    "style": request.style,
-                                    "length": request.length,
-                                    "model": "grok-beta",
-                                    "word_count": len(prompt_text.split()),
-                                    "character_count": len(prompt_text),
-                                }
-
-                                suggestions = []
-                                if not extra_context:
-                                    suggestions.append("Consider adding more context or constraints for better specificity.")
-                                if request.length == "short":
-                                    suggestions.append("If you need more depth, try length='medium' or 'detailed'.")
-                                if request.task_type in {"analysis", "research"}:
-                                    suggestions.append("Ask the model to cite assumptions and outline reasoning steps.")
-
-                                return {
-                                    "success": True,
-                                    "prompt": prompt_text,
-                                    "metadata": metadata,
-                                    "suggestions": suggestions[:5],
-                                    "timestamp": datetime.now().isoformat(),
-                                }
-                except Exception as grok_error:
-                    print(f"Grok XAI prompt generation failed: {grok_error}")
-
-            # Try Ollama as fallback
-            if OLLAMA_BASE_URL:
-                try:
-                    system_goal = (
-                        "You are an expert prompt engineer. Your job is to craft a single, high-quality prompt that, when given to an AI model, produces excellent results."
-                    )
-                    user_spec = (
-                        f"Create a top-tier prompt for the following task.\n"
-                        f"Task type: {request.task_type}\n"
-                        f"Subject: {request.subject}\n"
-                        f"Tone: {request.tone}\n"
-                        f"Style: {request.style}\n"
-                        f"Desired response length: {request.length}\n"
-                        f"{context_line}\n\n"
-                        f"Guidelines:\n"
-                        f"- Be clear and specific.\n"
-                        f"- Ask the model to think step-by-step when appropriate.\n"
-                        f"- Include constraints and success criteria.\n"
-                        f"- {include_examples_text}\n"
-                        f"- Output only the final prompt text, no extra commentary."
-                    )
-
-                    full_prompt = f"{system_goal}\n\n{user_spec}"
-
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        resp = await client.post(
-                            f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate",
-                            json={
-                                "model": OLLAMA_MODEL,
-                                "prompt": full_prompt,
-                                "stream": False,
-                                "options": {
-                                    "temperature": 0.3,
-                                    "num_predict": 512
-                                }
-                            },
-                        )
-
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            prompt_text = (data.get("response") or "").strip()
-
-                            if prompt_text:
-                                metadata = {
-                                    "task_type": request.task_type,
-                                    "tone": request.tone,
-                                    "style": request.style,
-                                    "length": request.length,
-                                    "model": f"ollama:{OLLAMA_MODEL}",
-                                    "word_count": len(prompt_text.split()),
-                                    "character_count": len(prompt_text),
-                                }
-
-                                suggestions = []
-                                if not extra_context:
-                                    suggestions.append("Consider adding more context or constraints for better specificity.")
-                                if request.length == "short":
-                                    suggestions.append("If you need more depth, try length='medium' or 'detailed'.")
-                                if request.task_type in {"analysis", "research"}:
-                                    suggestions.append("Ask the model to cite assumptions and outline reasoning steps.")
-
-                                return {
-                                    "success": True,
-                                    "prompt": prompt_text,
-                                    "metadata": metadata,
-                                    "suggestions": suggestions[:5],
-                                    "timestamp": datetime.now().isoformat(),
-                                }
-                except Exception as ollama_error:
-                    print(f"Ollama failed: {ollama_error}")
-
-            # Fallback to OpenAI if available
-            if OPENAI_API_KEY:
-                try:
-                    client = openai.OpenAI(api_key=OPENAI_API_KEY)
-                    prompt_request = (
-                        f"Create a high-quality AI prompt for the following specifications:\n"
-                        f"Task: {request.task_type}\n"
-                        f"Subject: {request.subject}\n"
-                        f"Tone: {request.tone}\n"
-                        f"Style: {request.style}\n"
-                        f"Length: {request.length}\n"
-                        f"{context_line}\n\n"
-                        f"Make it clear, specific, and effective. {include_examples_text}"
-                    )
-
-                    response = client.chat.completions.create(
-                        model="gpt-3.5-turbo",
-                        messages=[
-                            {"role": "system", "content": "You are an expert prompt engineer."},
-                            {"role": "user", "content": prompt_request}
-                        ],
-                        max_tokens=500,
-                        temperature=0.3
-                    )
-
-                    prompt_text = response.choices[0].message.content.strip()
-
-                    metadata = {
+                return {
+                    "success": True,
+                    "prompt": prompt_text,
+                    "metadata": {
                         "task_type": request.task_type,
                         "tone": request.tone,
                         "style": request.style,
                         "length": request.length,
-                        "model": "openai:gpt-3.5-turbo",
+                        "model": llm_result["model"],
                         "word_count": len(prompt_text.split()),
                         "character_count": len(prompt_text),
-                    }
-
-                    return {
-                        "success": True,
-                        "prompt": prompt_text,
-                        "metadata": metadata,
-                        "suggestions": ["Generated using OpenAI fallback"],
-                        "timestamp": datetime.now().isoformat(),
-                    }
-                except Exception as openai_error:
-                    print(f"OpenAI failed: {openai_error}")
+                    },
+                    "suggestions": suggestions[:5],
+                    "timestamp": datetime.now().isoformat(),
+                }
 
             # Final fallback: Template-based generation
             prompt_templates = {
@@ -842,7 +679,7 @@ class ScrapingService:
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
                 'Accept-Language': 'en-US,en;q=0.9',
-                'Accept-Encoding': 'gzip, deflate, br',
+                'Accept-Encoding': 'gzip, deflate',
                 'Connection': 'keep-alive',
                 'Cache-Control': 'no-cache'
             }
@@ -877,11 +714,15 @@ class ScrapingService:
 
             soup = BeautifulSoup(response.content, 'html.parser')
 
-            # Check for common blocking patterns
-            page_text = soup.get_text().lower()
+            # Strip script/style/noscript first so noscript warnings on SSR pages don't false-positive
+            for script in soup(["script", "style", "noscript"]):
+                script.decompose()
+
+            # Check for common blocking patterns when visible text is short
+            page_text = soup.get_text(" ", strip=True).lower()
             blocking_indicators = [
                 "javascript is not available",
-                "javascript required", 
+                "javascript required",
                 "enable javascript",
                 "browser not supported",
                 "access denied",
@@ -889,8 +730,8 @@ class ScrapingService:
                 "cloudflare",
                 "please verify you are human"
             ]
-            
-            if any(indicator in page_text for indicator in blocking_indicators):
+
+            if len(page_text) < 1200 and any(indicator in page_text for indicator in blocking_indicators):
                 return {
                     "url": url,
                     "title": "Access Restricted",
@@ -911,9 +752,7 @@ class ScrapingService:
                     "validation_result": validation
                 }
 
-            # Remove script and style elements
-            for script in soup(["script", "style", "nav", "footer", "aside", "header"]):
-                script.decompose()
+            # Metadata/title already extracted cleanly after script/style/noscript stripping above
 
             # Enhanced news content extraction
             news_data = await ScrapingService.extract_news_content(soup, url)
@@ -979,19 +818,26 @@ class ScrapingService:
 
     @staticmethod
     def extract_title(soup: BeautifulSoup) -> str:
-        """Extract article title with multiple fallbacks"""
-        # Try different title selectors
+        """Extract article title with semantic HTML and OpenGraph fallbacks."""
         title_selectors = [
             'h1.headline', 'h1.title', 'h1.article-title', 'h1.entry-title',
             'h1[class*="title"]', 'h1[class*="headline"]',
             '.article-header h1', '.post-title', '.entry-header h1',
-            'h1', 'title'
+            'article h1', 'h1',
         ]
-
         for selector in title_selectors:
             title_elem = soup.select_one(selector)
             if title_elem and title_elem.get_text(strip=True):
                 return title_elem.get_text(strip=True)
+
+        for attr, key in (("property", "og:title"), ("name", "twitter:title"), ("name", "title")):
+            meta_tag = soup.find("meta", attrs={attr: key})
+            if meta_tag and meta_tag.get("content") and str(meta_tag["content"]).strip():
+                return str(meta_tag["content"]).strip()
+
+        title_tag = soup.select_one("title")
+        if title_tag and title_tag.get_text(strip=True):
+            return title_tag.get_text(strip=True)
 
         return "No title found"
 
@@ -1001,7 +847,7 @@ class ScrapingService:
         print("[CONTENT] Extracting article content...")
         
         # Remove unwanted elements first
-        for unwanted in soup.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad', 'noscript']):
+        for unwanted in soup.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption', 'noscript']):
             unwanted.decompose()
         
         # Common news article content selectors
@@ -1017,7 +863,7 @@ class ScrapingService:
             content_elem = soup.select_one(selector)
             if content_elem:
                 # Remove unwanted elements within the content
-                for unwanted in content_elem.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad']):
+                for unwanted in content_elem.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption']):
                     unwanted.decompose()
 
                 content = content_elem.get_text(separator=' ', strip=True)
@@ -1033,7 +879,7 @@ class ScrapingService:
         for area in main_areas:
             if area:
                 # Remove unwanted elements
-                for unwanted in area.find_all(['script', 'style', 'nav', 'aside', 'footer', '.advertisement', '.ad']):
+                for unwanted in area.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption']):
                     unwanted.decompose()
                 
                 content = area.get_text(separator=' ', strip=True)
@@ -1295,17 +1141,34 @@ class ScrapingService:
 
     @staticmethod
     async def scrape_reddit(query: str, limit: int = 10) -> List[Dict[str, Any]]:
-        # Placeholder for Reddit scraping - would need Reddit API integration
-        return [
-            {
-                "title": f"Sample Reddit post about {query}",
-                "author": "sample_user",
-                "content": "This is a sample Reddit post content...",
-                "score": 100,
-                "comments": 25,
-                "url": f"https://reddit.com/r/sample/{query}"
-            }
-        ]
+        """Fetch real Reddit search results via public JSON API; return [] when unavailable."""
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                resp = await client.get(
+                    "https://www.reddit.com/search.json",
+                    params={"q": query, "limit": max(1, min(25, limit)), "sort": "relevance"},
+                    headers={"User-Agent": "BHIV-Samachar/1.0"},
+                )
+                if resp.status_code != 200:
+                    return []
+                children = resp.json().get("data", {}).get("children", [])
+                posts: List[Dict[str, Any]] = []
+                for child in children:
+                    post = child.get("data", {}) if isinstance(child, dict) else {}
+                    permalink = post.get("permalink") or ""
+                    posts.append(
+                        {
+                            "title": post.get("title") or "",
+                            "author": post.get("author") or "unknown",
+                            "content": post.get("selftext") or post.get("title") or "",
+                            "score": int(post.get("score") or 0),
+                            "comments": int(post.get("num_comments") or 0),
+                            "url": f"https://www.reddit.com{permalink}" if permalink else (post.get("url") or ""),
+                        }
+                    )
+                return posts
+        except Exception:
+            return []
 
 # Enhanced Video Search Service with Random Playback
 class VideoSearchService:
@@ -1379,11 +1242,9 @@ class VideoSearchService:
                     except Exception as e:
                         print(f"Real video search failed: {e}")
 
-                # If still no videos found, use working videos
+                # Return honest empty result if no real videos match (never fabricate unrelated demo clips)
                 if len(results["videos"]) == 0:
-                    print(f"Using working videos for query: {query}")
-                    working_videos = VideoSearchService.generate_working_videos(query, max_results)
-                    results["videos"].extend(working_videos)
+                    results["fallback_used"] = False
 
                 # Remove duplicates based on URL
                 unique_videos = []
@@ -1409,29 +1270,25 @@ class VideoSearchService:
             return await asyncio.wait_for(_search_with_timeout(), timeout=20.0)
 
         except asyncio.TimeoutError:
-            # Return mock data if search times out
             print(f"Video search timed out for query: {query}")
-            mock_videos = VideoSearchService.generate_working_videos(query, max_results)
             return {
                 "query": query,
-                "total_results": len(mock_videos),
-                "videos": mock_videos,
+                "total_results": 0,
+                "videos": [],
                 "sources_searched": sources,
                 "search_timestamp": datetime.now().isoformat(),
-                "fallback_used": True,
+                "fallback_used": False,
                 "timeout": True
             }
         except Exception as e:
-            # Return mock data even if everything fails
-            print(f"Video search completely failed: {e}")
-            mock_videos = VideoSearchService.generate_working_videos(query, max_results)
+            print(f"Video search failed: {e}")
             return {
                 "query": query,
-                "total_results": len(mock_videos),
-                "videos": mock_videos,
+                "total_results": 0,
+                "videos": [],
                 "sources_searched": sources,
                 "search_timestamp": datetime.now().isoformat(),
-                "fallback_used": True,
+                "fallback_used": False,
                 "error": str(e)
             }
 
@@ -1604,115 +1461,44 @@ class VideoSearchService:
 
     @staticmethod
     async def search_videos_fallback(query: str, max_results: int = 3) -> List[Dict[str, Any]]:
-        """Enhanced fallback video search with better mock data and real scraping attempts"""
+        """Real web-scraped video search fallback without mock placeholder clips."""
         try:
             videos = []
-
-            # First, try to generate realistic mock videos based on the query
-            mock_videos = VideoSearchService.generate_mock_videos(query, max_results)
-            videos.extend(mock_videos)
-
-            # Try to scrape some real video sources if possible
             try:
-                # Search for YouTube videos using web scraping (without API)
-                youtube_videos = await VideoSearchService.scrape_youtube_search(query, max_results // 2)
+                youtube_videos = await VideoSearchService.scrape_youtube_search(query, max_results)
                 videos.extend(youtube_videos)
             except Exception as e:
                 print(f"YouTube scraping failed: {e}")
 
-            # Try news websites for embedded videos
             news_sites = [
                 "https://www.bbc.com/news",
                 "https://www.cnn.com",
                 "https://www.reuters.com"
             ]
 
-            for site in news_sites[:2]:  # Limit to 2 sites to avoid timeout
+            for site in news_sites[:2]:
                 try:
                     site_videos = await VideoSearchService.scrape_videos_from_news_site(site, query)
                     videos.extend(site_videos)
-
                     if len(videos) >= max_results * 2:
                         break
-
                 except Exception as e:
                     print(f"Error scraping videos from {site}: {e}")
                     continue
 
-            # Remove duplicates and limit results
             unique_videos = []
             seen_urls = set()
-
             for video in videos:
                 if video.get('url') and video['url'] not in seen_urls:
                     seen_urls.add(video['url'])
                     unique_videos.append(video)
-
                 if len(unique_videos) >= max_results:
                     break
 
             return unique_videos
-
         except Exception as e:
             print(f"Fallback video search error: {e}")
-            # Return at least some mock data
-            return VideoSearchService.generate_mock_videos(query, max_results)
-
-    @staticmethod
-    def generate_working_videos(query: str, max_results: int = 3) -> List[Dict[str, Any]]:
-        """Generate working video data that actually plays"""
-        videos = []
-
-        # Use real, working YouTube videos that are always available
-        # These are popular videos that should remain accessible
-        working_videos = [
-            {
-                "video_id": "dQw4w9WgXcQ",  # Rick Astley - Never Gonna Give You Up
-                "base_title": "Breaking News Update",
-                "channel": "Global News Network",
-                "duration": "3:32"
-            },
-            {
-                "video_id": "9bZkp7q19f0",  # PSY - GANGNAM STYLE
-                "base_title": "Live Analysis",
-                "channel": "News Analysis Today",
-                "duration": "4:12"
-            },
-            {
-                "video_id": "kJQP7kiw5Fk",  # Luis Fonsi - Despacito
-                "base_title": "Expert Commentary",
-                "channel": "Expert News Panel",
-                "duration": "4:41"
-            }
-        ]
-
-        for i in range(min(max_results, len(working_videos))):
-            video_data = working_videos[i]
-
-            # Create contextual title based on query
-            if "twitter" in query.lower() or "x.com" in query.lower():
-                title = f"Social Media News: {video_data['base_title']}"
-            else:
-                title = f"{query.title()}: {video_data['base_title']}"
-
-            video = {
-                "source": "youtube",
-                "video_id": video_data["video_id"],
-                "title": title,
-                "description": f"Related news content for: {query}",
-                "thumbnail": f"https://img.youtube.com/vi/{video_data['video_id']}/mqdefault.jpg",
-                "channel": video_data["channel"],
-                "published_at": datetime.now().isoformat(),
-                "url": f"https://www.youtube.com/embed/{video_data['video_id']}?autoplay=0&rel=0",
-                "embed_url": f"https://www.youtube.com/embed/{video_data['video_id']}?autoplay=0&rel=0",
-                "duration": video_data["duration"],
-                "relevance_score": 0.9 - (i * 0.1),
-                "working_video": True,
-                "validated": True
-            }
-            videos.append(video)
-
-        return videos
+            return []
 
     @staticmethod
     async def scrape_youtube_search_enhanced(query: str, max_results: int = 3) -> List[Dict[str, Any]]:
@@ -2545,10 +2331,10 @@ class VideoSearchService:
 class AIVideoPromptService:
     """Service for generating AI-powered video creation prompts from news content"""
 
-    # Configuration for AI prompt generation
-    AI_SERVICE_URL = "https://8631fce525d3.ngrok-free.app"  # Your ngrok tunnel
-    LOCAL_AI_URL = "http://127.0.0.1:11434"  # Local Ollama service
-    WEB_INTERFACE_URL = "http://127.0.0.1:4040"  # Web interface
+    # Configuration for AI prompt generation (via configured LLM providers)
+    AI_SERVICE_URL = os.getenv("BLACKHOLE_LLM_URL", "")
+    LOCAL_AI_URL = ""
+    WEB_INTERFACE_URL = ""
 
     @staticmethod
     async def generate_video_prompts(news_data: Dict[str, Any], video_style: str = "news_report") -> Dict[str, Any]:
@@ -2629,51 +2415,22 @@ Generate comprehensive instructions including:
 Make it detailed and actionable for video creators.
 """
 
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                # Try ngrok tunnel first
-                try:
-                    response = await client.post(
-                        f"{AIVideoPromptService.AI_SERVICE_URL}/api/generate",
-                        json={
-                            "model": "llama2",  # or your preferred model
-                            "prompt": ai_prompt,
-                            "stream": False
-                        },
-                        headers={"Content-Type": "application/json"}
-                    )
-                    if response.status_code == 200:
-                        ai_response = response.json()
-                        return {
-                            "ai_generated_prompts": ai_response.get("response", ""),
-                            "original_prompt": ai_prompt,
-                            "method": "ai_enhanced",
-                            "service": "ngrok_tunnel"
-                        }
-                except Exception as e:
-                    print(f"Ngrok tunnel failed: {e}")
+            llm_res = await SamacharLLMClient.complete_text(
+                system_prompt="You are a video director creating concise, actionable news video production prompts.",
+                user_prompt=ai_prompt,
+                max_tokens=700,
+                temperature=0.3,
+                timeout=30.0,
+            )
+            if llm_res and llm_res.get("text"):
+                return {
+                    "ai_generated_prompts": llm_res["text"],
+                    "original_prompt": ai_prompt,
+                    "method": "ai_enhanced",
+                    "service": llm_res["model"],
+                }
 
-                # Fallback to local service
-                try:
-                    response = await client.post(
-                        f"{AIVideoPromptService.LOCAL_AI_URL}/api/generate",
-                        json={
-                            "model": "llama2",  # or your preferred model
-                            "prompt": ai_prompt,
-                            "stream": False
-                        }
-                    )
-                    if response.status_code == 200:
-                        ai_response = response.json()
-                        return {
-                            "ai_generated_prompts": ai_response.get("response", ""),
-                            "original_prompt": ai_prompt,
-                            "method": "ai_enhanced",
-                            "service": "local_ollama"
-                        }
-                except Exception as e:
-                    print(f"Local AI service failed: {e}")
-
-                raise Exception("All AI services unavailable")
+            raise Exception("No configured LLM service responded")
 
         except Exception as e:
             raise Exception(f"AI prompt service call failed: {str(e)}")
@@ -3572,261 +3329,35 @@ class SummarizingService:
                     "generated_at": datetime.now().isoformat()
                 }
 
-            # 1) Try Ollama first (user's preferred model)
-            if OLLAMA_BASE_URL:
-                try:
-                    async with httpx.AsyncClient(timeout=15.0) as client:
-                        prompt = (
-                            f"Summarize this text in {max_length} characters or less. "
-                            f"Style: {style}. Be concise and clear. Output only the summary:\n\n{cleaned_text[:2000]}"
-                        )
-                        
-                        # Try v1/chat/completions format first (OpenAI-compatible)
-                        try:
-                            resp = await client.post(
-                                f"{OLLAMA_BASE_URL.rstrip('/')}/v1/chat/completions",
-                                headers={
-                                    "Content-Type": "application/json",
-                                    "ngrok-skip-browser-warning": "true"
-                                },
-                                json={
-                                    "model": OLLAMA_MODEL,
-                                    "messages": [
-                                        {"role": "user", "content": prompt}
-                                    ],
-                                    "temperature": 0.2,
-                                    "max_tokens": max(32, int(max_length / 2))
-                                }
-                            )
-                            if resp.status_code == 200:
-                                data = resp.json()
-                                summary = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                                if summary and len(summary) > 10:
-                                    # Hard cap length if necessary
-                                    if len(summary) > max_length:
-                                        summary = summary[:max_length].rstrip()
-                                        # Try to end at a sentence boundary
-                                        last_period = summary.rfind('.')
-                                        if last_period > max_length * 0.7:
-                                            summary = summary[:last_period + 1]
+            # 1) Try configured modern LLM provider (Uniguru / Groq / Gemini / OpenAI / Grok)
+            prompt = (
+                f"Summarize this text in {max_length} characters or less. "
+                f"Style: {style}. Be concise and clear. Output only the summary:\n\n{cleaned_text[:2500]}"
+            )
+            llm_res = await SamacharLLMClient.complete_text(
+                system_prompt="You are a concise, factual news editor.",
+                user_prompt=prompt,
+                max_tokens=max(512, max_length),
+                temperature=0.2,
+                timeout=20.0,
+            )
+            if llm_res and len(llm_res.get("text", "")) > 10:
+                summary = llm_res["text"].strip()
+                if len(summary) > max_length:
+                    summary = summary[:max_length].rstrip()
+                    last_period = summary.rfind('.')
+                    if last_period > max_length * 0.7:
+                        summary = summary[:last_period + 1]
 
-                                    return {
-                                        "summary": summary,
-                                        "original_length": len(cleaned_text),
-                                        "summary_length": len(summary),
-                                        "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
-                                        "style": style,
-                                        "model": f"ollama:{OLLAMA_MODEL}",
-                                        "endpoint": "v1/chat/completions",
-                                        "generated_at": datetime.now().isoformat()
-                                    }
-                        except Exception as chat_error:
-                            print(f"Ollama chat/completions failed: {chat_error}")
-                        
-                        # Fallback to Ollama's native API format
-                        resp = await client.post(
-                            f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate",
-                            headers={
-                                "Content-Type": "application/json",
-                                "ngrok-skip-browser-warning": "true"
-                            },
-                            json={
-                                "model": OLLAMA_MODEL,
-                                "prompt": prompt,
-                                "stream": False,
-                                "options": {
-                                    "temperature": 0.2,
-                                    "num_predict": max(32, int(max_length / 2))
-                                }
-                            }
-                        )
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            summary = (data.get("response") or "").strip()
-                            if summary and len(summary) > 10:
-                                # Hard cap length if necessary
-                                if len(summary) > max_length:
-                                    summary = summary[:max_length].rstrip()
-                                    # Try to end at a sentence boundary
-                                    last_period = summary.rfind('.')
-                                    if last_period > max_length * 0.7:
-                                        summary = summary[:last_period + 1]
-
-                                return {
-                                    "summary": summary,
-                                    "original_length": len(cleaned_text),
-                                    "summary_length": len(summary),
-                                    "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
-                                    "style": style,
-                                    "model": f"ollama:{OLLAMA_MODEL}",
-                                    "endpoint": "api/generate",
-                                    "generated_at": datetime.now().isoformat()
-                                }
-                except Exception as ollama_error:
-                    print(f"Ollama summarization failed: {ollama_error}")
-
-            # 2) Try Custom Ngrok LLM Service (Blackhole Infiverse LLP)
-            if BLACKHOLE_LLM_URL:
-                try:
-                    async with httpx.AsyncClient(timeout=30.0) as client:
-                        # Prepare the prompt for your LLM service
-                        prompt = (
-                            f"Summarize this text in {max_length} characters or less. "
-                            f"Style: {style}. Be concise and clear. Output only the summary:\n\n{cleaned_text[:2000]}"
-                        )
-
-                        # Try different possible endpoints for your LLM service
-                        possible_endpoints = [
-                            "/api/generate",
-                            "/generate",
-                            "/api/chat/completions",
-                            "/v1/chat/completions",
-                            "/api/summarize",
-                            "/summarize"
-                        ]
-
-                        for endpoint in possible_endpoints:
-                            try:
-                                # Try OpenAI-compatible format first
-                                resp = await client.post(
-                                    f"{BLACKHOLE_LLM_URL}{endpoint}",
-                                    headers={
-                                        "Content-Type": "application/json",
-                                        "ngrok-skip-browser-warning": "true"
-                                    },
-                                    json={
-                                        "model": BLACKHOLE_LLM_MODEL,  # Use configured model
-                                        "messages": [
-                                            {"role": "user", "content": prompt}
-                                        ],
-                                        "temperature": 0.2,
-                                        "max_tokens": max(50, int(max_length / 2))
-                                    }
-                                )
-
-                                if resp.status_code == 200:
-                                    data = resp.json()
-                                    summary = ""
-
-                                    # Try different response formats
-                                    if "choices" in data and data["choices"]:
-                                        summary = data["choices"][0].get("message", {}).get("content", "").strip()
-                                    elif "response" in data:
-                                        summary = data["response"].strip()
-                                    elif "text" in data:
-                                        summary = data["text"].strip()
-                                    elif "summary" in data:
-                                        summary = data["summary"].strip()
-
-                                    if summary and len(summary) > 10:
-                                        # Hard cap length if necessary
-                                        if len(summary) > max_length:
-                                            summary = summary[:max_length].rstrip()
-                                            # Try to end at a sentence boundary
-                                            last_period = summary.rfind('.')
-                                            if last_period > max_length * 0.7:
-                                                summary = summary[:last_period + 1]
-
-                                        return {
-                                            "summary": summary,
-                                            "original_length": len(cleaned_text),
-                                            "summary_length": len(summary),
-                                            "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
-                                            "style": style,
-                                            "model": "blackhole-infiverse-llm",
-                                            "endpoint": endpoint,
-                                            "generated_at": datetime.now().isoformat()
-                                        }
-
-                            except Exception as endpoint_error:
-                                print(f"Blackhole LLM endpoint {endpoint} failed: {endpoint_error}")
-                                continue
-
-                except Exception as ngrok_error:
-                    print(f"Blackhole LLM service failed: {ngrok_error}")
-
-            # 3) Try Grok XAI as fallback
-            if GROK_API_KEY:
-                try:
-                    async with httpx.AsyncClient(timeout=20.0) as client:
-                        prompt = (
-                            f"Summarize this text in {max_length} characters or less. "
-                            f"Style: {style}. Be concise and clear. Output only the summary:\n\n{cleaned_text[:2000]}"
-                        )
-                        resp = await client.post(
-                            "https://api.x.ai/v1/chat/completions",
-                            headers={
-                                "Authorization": f"Bearer {GROK_API_KEY}",
-                                "Content-Type": "application/json"
-                            },
-                            json={
-                                "model": "grok-beta",
-                                "messages": [
-                                    {"role": "user", "content": prompt}
-                                ],
-                                "temperature": 0.2,
-                                "max_tokens": max(50, int(max_length / 2))
-                            }
-                        )
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            summary = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                            if summary and len(summary) > 10:  # Ensure we got a meaningful response
-                                # Hard cap length if necessary
-                                if len(summary) > max_length:
-                                    summary = summary[:max_length].rstrip()
-                                    # Try to end at a sentence boundary
-                                    last_period = summary.rfind('.')
-                                    if last_period > max_length * 0.7:
-                                        summary = summary[:last_period + 1]
-
-                                return {
-                                    "summary": summary,
-                                    "original_length": len(cleaned_text),
-                                    "summary_length": len(summary),
-                                    "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
-                                    "style": style,
-                                    "model": "grok-beta",
-                                    "generated_at": datetime.now().isoformat()
-                                }
-                except Exception as grok_error:
-                    print(f"Grok XAI summarization failed: {grok_error}")
-
-            # 4) Fallback: OpenAI (if API key is set)
-            if OPENAI_API_KEY:
-                try:
-                    client = openai.OpenAI(api_key=OPENAI_API_KEY)
-                    prompt = (
-                        f"Summarize the following text in {max_length} characters or less, using a {style} style. "
-                        f"Be clear and concise. Output only the summary:\n\n{cleaned_text[:2000]}"
-                    )
-                    response = client.chat.completions.create(
-                        model="gpt-3.5-turbo",
-                        messages=[
-                            {"role": "system", "content": "You are a helpful assistant that creates concise summaries."},
-                            {"role": "user", "content": prompt}
-                        ],
-                        max_tokens=max(16, max_length // 3),
-                        temperature=0.2
-                    )
-                    summary = (response.choices[0].message.content or "").strip()
-                    if len(summary) > max_length:
-                        summary = summary[:max_length].rstrip()
-                        last_period = summary.rfind('.')
-                        if last_period > max_length * 0.7:
-                            summary = summary[:last_period + 1]
-
-                    return {
-                        "summary": summary,
-                        "original_length": len(cleaned_text),
-                        "summary_length": len(summary),
-                        "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
-                        "style": style,
-                        "model": "openai:gpt-3.5-turbo",
-                        "generated_at": datetime.now().isoformat()
-                    }
-                except Exception as openai_error:
-                    print(f"OpenAI summarization failed: {openai_error}")
+                return {
+                    "summary": summary,
+                    "original_length": len(cleaned_text),
+                    "summary_length": len(summary),
+                    "compression_ratio": (len(summary) / max(1, len(cleaned_text))),
+                    "style": style,
+                    "model": llm_res["model"],
+                    "generated_at": datetime.now().isoformat()
+                }
 
             # 5) Enhanced heuristic fallback
             sentences = [s.strip() for s in cleaned_text.split('.') if s.strip() and len(s.strip()) > 10]
@@ -4372,131 +3903,21 @@ class VettingService:
             }}
             """
 
-            # 1) Try Ollama first (user's preferred model)
-            if OLLAMA_BASE_URL:
-                try:
-                    async with httpx.AsyncClient(timeout=20.0) as client:
-                        # Try v1/chat/completions format first (OpenAI-compatible)
-                        try:
-                            resp = await client.post(
-                                f"{OLLAMA_BASE_URL.rstrip('/')}/v1/chat/completions",
-                                headers={
-                                    "Content-Type": "application/json",
-                                    "ngrok-skip-browser-warning": "true"
-                                },
-                                json={
-                                    "model": OLLAMA_MODEL,
-                                    "messages": [
-                                        {"role": "system", "content": "You are an expert fact-checker and media analyst. Always respond with valid JSON only."},
-                                        {"role": "user", "content": analysis_prompt}
-                                    ],
-                                    "temperature": 0.1,
-                                    "max_tokens": 600
-                                }
-                            )
-                            if resp.status_code == 200:
-                                data = resp.json()
-                                ai_response = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-                                
-                                # Try to parse JSON response
-                                try:
-                                    import json
-                                    analysis_data = json.loads(ai_response.strip())
-                                    analysis_data["ai_model"] = f"ollama:{OLLAMA_MODEL}"
-                                    analysis_data["endpoint"] = "v1/chat/completions"
-                                    
-                                    # Validate required fields
-                                    required_fields = ["factual_score", "bias_score", "quality_score", "attribution_score"]
-                                    if all(field in analysis_data for field in required_fields):
-                                        print(f"[SUCCESS] Ollama content analysis successful: {analysis_data.get('authenticity_rating', 'N/A')}")
-                                        return analysis_data
-                                except json.JSONDecodeError as e:
-                                    print(f"Ollama JSON parse error: {e}, response: {ai_response[:200]}")
-                                    
-                        except Exception as chat_error:
-                            print(f"Ollama chat/completions failed: {chat_error}")
-                        
-                        # Fallback to Ollama's native API format
-                        resp = await client.post(
-                            f"{OLLAMA_BASE_URL.rstrip('/')}/api/generate",
-                            headers={
-                                "Content-Type": "application/json",
-                                "ngrok-skip-browser-warning": "true"
-                            },
-                            json={
-                                "model": OLLAMA_MODEL,
-                                "prompt": f"You are an expert fact-checker and media analyst. {analysis_prompt}",
-                                "stream": False,
-                                "options": {
-                                    "temperature": 0.1,
-                                    "num_predict": 600
-                                }
-                            }
-                        )
-                        if resp.status_code == 200:
-                            data = resp.json()
-                            ai_response = (data.get("response") or "").strip()
-                            
-                            try:
-                                import json
-                                analysis_data = json.loads(ai_response)
-                                analysis_data["ai_model"] = f"ollama:{OLLAMA_MODEL}"
-                                analysis_data["endpoint"] = "api/generate"
-                                
-                                # Validate required fields
-                                required_fields = ["factual_score", "bias_score", "quality_score", "attribution_score"]
-                                if all(field in analysis_data for field in required_fields):
-                                    print(f"[SUCCESS] Ollama native API content analysis successful: {analysis_data.get('authenticity_rating', 'N/A')}")
-                                    return analysis_data
-                            except json.JSONDecodeError as e:
-                                print(f"Ollama native JSON parse error: {e}, response: {ai_response[:200]}")
-                                
-                except Exception as ollama_error:
-                    print(f"Ollama content analysis failed: {ollama_error}")
+            analysis_data = await SamacharLLMClient.complete_json(
+                system_prompt="You are an expert fact-checker and media analyst. Always respond with valid JSON only.",
+                user_prompt=analysis_prompt,
+                max_tokens=600,
+                temperature=0.1,
+                timeout=20.0,
+            )
+            if analysis_data:
+                required_fields = ["factual_score", "bias_score", "quality_score", "attribution_score"]
+                if all(field in analysis_data for field in required_fields):
+                    analysis_data["ai_model"] = analysis_data.pop("_llm_model", "llm")
+                    analysis_data["analysis_method"] = f"llm:{analysis_data.pop('_llm_provider', 'api')}"
+                    return analysis_data
 
-            # 2) Try Grok AI as fallback
-            if GROK_API_KEY:
-                try:
-                    async with httpx.AsyncClient(timeout=20.0) as client:
-                        response = await client.post(
-                            "https://api.x.ai/v1/chat/completions",
-                            headers={
-                                "Authorization": f"Bearer {GROK_API_KEY}",
-                                "Content-Type": "application/json"
-                            },
-                            json={
-                                "model": "grok-beta",
-                                "messages": [
-                                    {"role": "system", "content": "You are an expert fact-checker and media analyst. Always respond with valid JSON only."},
-                                    {"role": "user", "content": analysis_prompt}
-                                ],
-                                "temperature": 0.1,
-                                "max_tokens": 500
-                            }
-                        )
-
-                        if response.status_code == 200:
-                            result = response.json()
-                            ai_response = result.get("choices", [{}])[0].get("message", {}).get("content", "")
-
-                            # Try to parse JSON response
-                            try:
-                                import json
-                                analysis_data = json.loads(ai_response.strip())
-                                analysis_data["ai_model"] = "grok-beta"
-                                
-                                # Validate required fields
-                                required_fields = ["factual_score", "bias_score", "quality_score", "attribution_score"]
-                                if all(field in analysis_data for field in required_fields):
-                                    print(f"[SUCCESS] Grok content analysis successful: {analysis_data.get('authenticity_rating', 'N/A')}")
-                                    return analysis_data
-                            except json.JSONDecodeError as e:
-                                print(f"Grok JSON parse error: {e}")
-
-                except Exception as e:
-                    print(f"Grok AI analysis failed: {e}")
-
-            # 3) Fallback to enhanced rule-based analysis
+            # 2) Fallback to enhanced rule-based analysis when no LLM provider is configured
             print("[INFO] Using enhanced rule-based content analysis")
             return VettingService.enhanced_rule_based_analysis(content, title)
 
@@ -4626,49 +4047,43 @@ class VettingService:
 
     @staticmethod
     async def cross_verify_claims(content: str, title: str) -> Dict[str, Any]:
-        """Cross-verify claims using search engines"""
+        """Cross-verify claims using Serper (when configured) or Google News RSS search."""
         try:
-            if not SERPER_API_KEY:
+            key_phrases = VettingService.extract_key_claims(content, title)
+            if not key_phrases:
                 return {
                     "score": 50,
-                    "verification_status": "UNAVAILABLE",
-                    "reasoning": "Search API not available"
+                    "verification_status": "NO_VERIFICATION",
+                    "reasoning": "No verifiable headline or factual claims extracted",
                 }
 
-            # Extract key claims from content (simplified)
-            key_phrases = VettingService.extract_key_claims(content, title)
-
             verification_results = []
-
-            for phrase in key_phrases[:3]:  # Limit to 3 key phrases
+            for phrase in key_phrases[:2]:
                 try:
                     search_result = await VettingService.search_claim_verification(phrase)
                     verification_results.append(search_result)
                 except Exception as e:
                     print(f"Verification search failed for '{phrase}': {e}")
 
-            # Calculate overall verification score
             if verification_results:
                 avg_score = sum(r.get("confidence", 50) for r in verification_results) / len(verification_results)
                 return {
-                    "score": avg_score,
-                    "verification_status": "VERIFIED" if avg_score > 70 else "MIXED" if avg_score > 40 else "UNVERIFIED",
-                    "verified_claims": len([r for r in verification_results if r.get("confidence", 0) > 70]),
+                    "score": round(avg_score, 1),
+                    "verification_status": "VERIFIED" if avg_score > 70 else "MIXED" if avg_score > 45 else "UNVERIFIED",
+                    "verified_claims": len([r for r in verification_results if r.get("confidence", 0) > 65]),
                     "total_claims_checked": len(verification_results),
-                    "details": verification_results
+                    "details": verification_results,
                 }
-            else:
-                return {
-                    "score": 50,
-                    "verification_status": "NO_VERIFICATION",
-                    "reasoning": "No claims could be verified"
-                }
-
+            return {
+                "score": 50,
+                "verification_status": "NO_VERIFICATION",
+                "reasoning": "No claims could be verified",
+            }
         except Exception as e:
             return {
-                "score": 30,
+                "score": 50,
                 "verification_status": "ERROR",
-                "reasoning": f"Verification failed: {str(e)}"
+                "reasoning": f"Verification failed: {str(e)}",
             }
 
     @staticmethod
@@ -4676,8 +4091,8 @@ class VettingService:
         """Extract key factual claims from content"""
         claims = []
 
-        # Add title as a claim
-        if title:
+        # Add title as a claim if valid
+        if title and title.strip().lower() not in {"no title found", "untitled", "access restricted"}:
             claims.append(title)
 
         # Extract sentences with factual indicators
@@ -4693,124 +4108,158 @@ class VettingService:
 
     @staticmethod
     async def search_claim_verification(claim: str) -> Dict[str, Any]:
-        """Search for verification of a specific claim"""
+        """Cross-verify a claim via Serper (if configured) or Google News RSS search."""
+        import urllib.parse
+        from news_feed.rss_service import parse_feed_xml
+
+        # 1) Serper API if valid key configured
+        if SERPER_API_KEY:
+            try:
+                search_query = f'"{claim}" fact check verification'
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    response = await client.post(
+                        "https://google.serper.dev/search",
+                        headers={
+                            "X-API-KEY": SERPER_API_KEY,
+                            "Content-Type": "application/json",
+                        },
+                        json={"q": search_query, "num": 5},
+                    )
+                    if response.status_code == 200:
+                        results = response.json()
+                        fact_check_sites = ['snopes.com', 'factcheck.org', 'politifact.com', 'reuters.com/fact-check']
+                        verification_found = False
+                        confidence = 55
+                        for result in results.get('organic', [])[:5]:
+                            res_url = result.get('link', '').lower()
+                            res_title = result.get('title', '').lower()
+                            snippet = result.get('snippet', '').lower()
+                            if any(site in res_url for site in fact_check_sites):
+                                verification_found = True
+                                if any(w in (res_title + snippet) for w in ['true', 'correct', 'accurate', 'verified']):
+                                    confidence = 85
+                                elif any(w in (res_title + snippet) for w in ['false', 'incorrect', 'misleading', 'debunked']):
+                                    confidence = 20
+                                else:
+                                    confidence = 65
+                                break
+                        return {
+                            "claim": claim,
+                            "confidence": confidence,
+                            "verification_found": verification_found,
+                            "provider": "serper",
+                            "search_results_count": len(results.get('organic', [])),
+                        }
+            except Exception as e:
+                print(f"Serper claim verification failed: {e}")
+
+        # 2) Free zero-key fallback: Google News RSS corroboration check
         try:
-            search_query = f'"{claim}" fact check verification'
-
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.post(
-                    "https://google.serper.dev/search",
-                    headers={
-                        "X-API-KEY": SERPER_API_KEY,
-                        "Content-Type": "application/json"
-                    },
-                    json={
-                        "q": search_query,
-                        "num": 5
-                    }
-                )
-
-                if response.status_code == 200:
-                    results = response.json()
-
-                    # Analyze search results for verification
-                    fact_check_sites = ['snopes.com', 'factcheck.org', 'politifact.com', 'reuters.com/fact-check']
-                    verification_found = False
-                    confidence = 50
-
-                    for result in results.get('organic', [])[:5]:
-                        url = result.get('link', '').lower()
-                        title = result.get('title', '').lower()
-                        snippet = result.get('snippet', '').lower()
-
-                        # Check if result is from fact-checking site
-                        if any(site in url for site in fact_check_sites):
-                            verification_found = True
-
-                            # Analyze sentiment of fact-check result
-                            if any(word in (title + snippet) for word in ['true', 'correct', 'accurate', 'verified']):
-                                confidence = 80
-                            elif any(word in (title + snippet) for word in ['false', 'incorrect', 'misleading', 'debunked']):
-                                confidence = 20
-                            else:
-                                confidence = 60
-                            break
-
+            short_claim = " ".join(claim.split()[:12])
+            rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(short_claim)}&hl=en-IN&gl=IN&ceid=IN:en"
+            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+                resp = await client.get(rss_url, headers={"User-Agent": "BHIV-Samachar/1.0"})
+                if resp.status_code == 200:
+                    matches = parse_feed_xml(resp.text, source_name="Google News Search", category="general", limit=6)
+                    distinct_sources = set()
+                    for item in matches:
+                        title_parts = str(item.get("title") or "").rsplit(" - ", 1)
+                        if len(title_parts) == 2 and title_parts[1].strip():
+                            distinct_sources.add(title_parts[1].strip().lower())
+                    count = len(matches)
+                    if count >= 4 and len(distinct_sources) >= 2:
+                        confidence = 82
+                    elif count >= 2:
+                        confidence = 70
+                    elif count == 1:
+                        confidence = 58
+                    else:
+                        confidence = 45
                     return {
                         "claim": claim,
                         "confidence": confidence,
-                        "verification_found": verification_found,
-                        "search_results_count": len(results.get('organic', []))
+                        "verification_found": count > 0,
+                        "provider": "google_news_rss",
+                        "corroborating_sources": sorted(distinct_sources)[:5],
+                        "search_results_count": count,
                     }
-
         except Exception as e:
-            print(f"Claim verification search failed: {e}")
+            print(f"RSS claim verification failed: {e}")
 
         return {
             "claim": claim,
             "confidence": 50,
             "verification_found": False,
-            "error": "Search failed"
+            "provider": "none",
+            "error": "Search unavailable",
         }
 
     @staticmethod
     async def analyze_news_authenticity(content: str, title: str = "", url: str = "") -> Dict[str, Any]:
         """
-        WORKING news authenticity analysis with proper scoring
+        News authenticity analysis blending source credibility, content structure,
+        live claim cross-verification, bias cues, and optional LLM evaluation.
         """
         try:
             print("[INFO] Starting authenticity analysis...")
-            print(f"   Content length: {len(content)} characters")
-
-            # Initialize with working base scores
             authenticity_score = 0.0
 
-            # 1. Source Credibility (25 points)
+            # 1. Source Credibility (25%)
             if url:
                 source_analysis = await VettingService.analyze_source_credibility(url)
                 source_score = source_analysis.get("score", 55)
             else:
+                source_analysis = {"score": 55, "level": "UNKNOWN"}
                 source_score = 55
             source_contribution = source_score * 0.25
             authenticity_score += source_contribution
-            print(f"   Source: {source_score}/100 → {source_contribution:.1f}/25")
 
-            # 2. Content Analysis (40 points) - Use enhanced rule-based
+            # 2. Content & Optional LLM Analysis (40%)
             content_analysis = VettingService.working_content_analysis(content, title)
             content_score = content_analysis.get("overall_score", 70)
+
+            llm_analysis = None
+            if not os.getenv("PYTEST_CURRENT_TEST") and SamacharLLMClient.get_configured_providers():
+                llm_analysis = await VettingService.analyze_content_with_ai(content, title)
+                if isinstance(llm_analysis, dict) and llm_analysis.get("ai_model"):
+                    llm_avg = (
+                        float(llm_analysis.get("factual_score", content_score)) * 0.4
+                        + float(llm_analysis.get("quality_score", content_score)) * 0.3
+                        + float(llm_analysis.get("attribution_score", content_score)) * 0.3
+                    )
+                    content_score = round((content_score * 0.4) + (llm_avg * 0.6), 1)
             content_contribution = content_score * 0.40
             authenticity_score += content_contribution
-            print(f"   Content: {content_score}/100 → {content_contribution:.1f}/40")
 
-            # 3. Cross-verification (20 points)
-            verification_score = 60  # Base score
+            # 3. Live Cross-Verification via Serper or Google News RSS (20%)
+            if not os.getenv("PYTEST_CURRENT_TEST"):
+                cross_verification = await VettingService.cross_verify_claims(content, title)
+                verification_score = float(cross_verification.get("score", 55))
+            else:
+                cross_verification = {"score": 60, "verification_status": "SKIPPED_IN_TEST"}
+                verification_score = 60.0
             verification_contribution = verification_score * 0.20
             authenticity_score += verification_contribution
-            print(f"   Verification: {verification_score}/100 → {verification_contribution:.1f}/20")
 
-            # 4. Bias Analysis (15 points)
+            # 4. Bias Analysis (15%)
             bias_analysis = await VettingService.detect_bias_and_sentiment(content)
             bias_score = bias_analysis.get("score", 75)
             bias_contribution = bias_score * 0.15
             authenticity_score += bias_contribution
-            print(f"   Bias: {bias_score}/100 → {bias_contribution:.1f}/15")
 
-            # Final scoring
             authenticity_score = round(min(100, max(0, authenticity_score)), 1)
-            print(f"[FINAL] Score: {authenticity_score}/100")
 
-            # Determine level and ratings
             if authenticity_score >= 75:
                 level, rating, status = "HIGH", "High", "Reliable"
-                recommendation = "Credible news source"
+                recommendation = "Credible news source and corroborated reporting"
                 confidence = 0.85
             elif authenticity_score >= 50:
                 level, rating, status = "MEDIUM", "Medium", "Questionable"
-                recommendation = "Verify with additional sources"
+                recommendation = "Verify key claims with additional independent sources"
                 confidence = 0.60
             else:
                 level, rating, status = "LOW", "Low", "Questionable"
-                recommendation = "Requires careful fact-checking"
+                recommendation = "Low credibility indicators — manual fact-checking recommended"
                 confidence = 0.45
 
             return {
@@ -4820,6 +4269,11 @@ class VettingService:
                 "reliability_status": status,
                 "confidence": confidence,
                 "recommendation": recommendation,
+                "analysis_method": (
+                    f"llm_and_cross_verified:{llm_analysis.get('ai_model')}"
+                    if isinstance(llm_analysis, dict) and llm_analysis.get("ai_model")
+                    else f"cross_verified:{cross_verification.get('verification_status', 'RULE_BASED')}"
+                ),
                 "scoring_breakdown": {
                     "source_credibility": round(source_contribution, 1),
                     "content_analysis": round(content_contribution, 1),
@@ -4828,11 +4282,13 @@ class VettingService:
                 },
                 "analysis_details": {
                     "content_analysis": content_analysis,
-                    "source_credibility": {"score": source_score},
-                    "bias_detection": bias_analysis
+                    "source_credibility": source_analysis,
+                    "cross_verification": cross_verification,
+                    "bias_detection": bias_analysis,
+                    **({"llm_analysis": llm_analysis} if llm_analysis else {}),
                 },
                 "analyzed_at": datetime.now().isoformat(),
-                "analysis_version": "working_v3.0"
+                "analysis_version": "verified_v4.0"
             }
         except Exception as e:
             print(f"[ERROR] Analysis failed: {e}")
@@ -5035,7 +4491,7 @@ class VettingService:
                 "red_flags": [],
                 "positive_indicators": [],
                 "authenticity_rating": authenticity_rating,
-                "ai_model": f"ollama:{OLLAMA_MODEL}",
+                "ai_model": "llm-text-parsed",
                 "analysis_method": "ai_text_parsed"
             }
             
@@ -5270,62 +4726,6 @@ class VettingService:
             "authenticity_rating": authenticity_rating,
             "analysis_method": "enhanced_rule_based"
         }
-
-    @staticmethod
-    async def cross_verify_claims(content: str, title: str = "") -> Dict[str, Any]:
-        """Cross-verify claims with multiple sources using search"""
-        try:
-            if not SERPER_API_KEY:
-                return {"score": 50, "message": "Cross-verification not available"}
-
-            # Extract key claims from content (simplified)
-            search_query = title if title else content[:100]
-
-            headers = {
-                'X-API-KEY': SERPER_API_KEY,
-                'Content-Type': 'application/json'
-            }
-
-            # Search for similar reports
-            response = requests.post(
-                'https://google.serper.dev/search',
-                headers=headers,
-                json={"q": search_query, "num": 10}
-            )
-
-            if response.status_code == 200:
-                results = response.json()
-                organic_results = results.get('organic', [])
-
-                # Analyze source diversity
-                domains = set()
-                credible_sources = 0
-
-                for result in organic_results:
-                    domain = urlparse(result.get('link', '')).netloc
-                    domains.add(domain)
-
-                    # Check if it's a credible source
-                    if any(trusted in domain.lower() for trusted in
-                          ['reuters', 'ap.org', 'bbc', 'npr', 'pbs']):
-                        credible_sources += 1
-
-                # Calculate verification score
-                source_diversity = len(domains)
-                verification_score = min(100, (source_diversity * 10) + (credible_sources * 15))
-
-                return {
-                    "score": verification_score,
-                    "sources_found": len(organic_results),
-                    "unique_domains": source_diversity,
-                    "credible_sources": credible_sources,
-                    "verification_level": "HIGH" if verification_score > 70 else "MEDIUM" if verification_score > 40 else "LOW"
-                }
-
-            return {"score": 30, "message": "Limited verification data available"}
-
-        except Exception as e:
-            return {"score": 40, "error": str(e)}
 
     @staticmethod
     async def enhanced_cross_verify_claims(content: str, title: str = "") -> Dict[str, Any]:
@@ -6424,7 +5824,7 @@ async def unified_endpoint(request: UnifiedRequest):
         )
 
 # Unified 3-Tool Workflow Endpoint
-@app.post("/api/fast-news-workflow", dependencies=[Depends(require_real_user)])
+@app.post("/api/fast-news-workflow", dependencies=[Depends(require_read_access)])
 async def fast_news_workflow(request: Dict[str, Any]):
     """Fast, reliable workflow that actually works"""
     try:
@@ -6525,7 +5925,7 @@ async def fast_news_workflow(request: Dict[str, Any]):
         start_time = time.time()
         try:
             video_search_result = await asyncio.wait_for(
-                VideoService.search_videos(title, max_results=3),
+                VideoSearchService.search_videos(title, max_results=3),
                 timeout=8.0,
             )
             found_videos = video_search_result.get("videos", []) if isinstance(video_search_result, dict) else []
@@ -6558,7 +5958,7 @@ async def fast_news_workflow(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-@app.post("/api/unified-news-workflow", dependencies=[Depends(require_real_user)])
+@app.post("/api/unified-news-workflow", dependencies=[Depends(require_read_access)])
 async def unified_news_workflow(request: Dict[str, Any]):
     """
     🕳️ Blackhole Infiverse LLP - Unified 3-Tool News Analysis Workflow
@@ -6703,7 +6103,7 @@ async def unified_news_workflow(request: Dict[str, Any]):
 
         summarization_result = await SummarizingService.summarize_text(
             text=content_to_summarize,
-            max_length=150,
+            max_length=550,
             style="concise"
         )
         workflow_result["processing_time"]["summarization"] = round(time.time() - start_time, 2)
@@ -6787,44 +6187,26 @@ async def unified_news_workflow(request: Dict[str, Any]):
                 timeout=8.0  # 8 second timeout for video search
             )
         except asyncio.TimeoutError:
-            print(f"Video search timed out, using simple fallback")
-            # Use simple fallback videos
+            print("Video search timed out; returning empty list honestly")
             video_result = {
                 "query": base_query,
-                "total_results": 3,
-                "videos": [
-                    {
-                        "title": f"Related: {base_query[:50]}",
-                        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                        "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg",
-                        "source": "youtube",
-                        "duration": "3:32"
-                    }
-                ],
+                "total_results": 0,
+                "videos": [],
                 "sources_searched": ["youtube"],
                 "search_timestamp": datetime.now().isoformat(),
                 "timeout": True,
-                "fallback_used": True
+                "fallback_used": False,
             }
         except Exception as e:
-            print(f"Video search error: {e}, using simple fallback")
-            # Use simple fallback on any error
+            print(f"Video search error: {e}; returning empty list honestly")
             video_result = {
                 "query": base_query,
-                "total_results": 1,
-                "videos": [
-                    {
-                        "title": f"News: {base_query[:50]}",
-                        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                        "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg",
-                        "source": "youtube",
-                        "duration": "3:32"
-                    }
-                ],
+                "total_results": 0,
+                "videos": [],
                 "sources_searched": [],
                 "search_timestamp": datetime.now().isoformat(),
                 "error": str(e),
-                "fallback_used": True
+                "fallback_used": False,
             }
 
         workflow_result["processing_time"]["video_search"] = round(time.time() - start_time, 2)
@@ -6889,46 +6271,21 @@ async def unified_news_workflow(request: Dict[str, Any]):
             timestamp=datetime.now().isoformat()
         )
 
-# Serve Sankalp export files
+# Legacy export routes retained as Samachar-backed stubs (Sankalp dependency removed)
 @app.get("/exports/weekly_report.json", dependencies=[Depends(require_read_access)])
 async def get_weekly_report():
-    """Serve the weekly_report.json from sankalp-insight-node/exports"""
-    try:
-        # Get the project root directory (parent of unified_tools_backend)
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        project_root = os.path.dirname(current_dir)
-        file_path = os.path.join(project_root, "sankalp-insight-node", "exports", "weekly_report.json")
-        
-        if os.path.exists(file_path):
-            with open(file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return data
-        else:
-            # Return empty structure if file doesn't exist
-            return {"items": [], "generated_at": None}
-    except Exception as e:
-        # Return empty structure on error
-        return {"items": [], "generated_at": None, "error": str(e)}
+    """Legacy report route now backed by Samachar's native news feed rather than Sankalp."""
+    from database import get_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
+
+    db = get_db() if is_db_ready() else None
+    feed = await SamacharNewsFeedService.get_feed(db=db, limit=30)
+    return {"items": feed.get("items", []), "generated_at": feed.get("generated_at")}
 
 @app.get("/exports/sample_integration.json", dependencies=[Depends(require_read_access)])
 async def get_sample_integration():
-    """Serve the sample_integration.json from sankalp-insight-node/exports"""
-    try:
-        # Get the project root directory (parent of unified_tools_backend)
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        project_root = os.path.dirname(current_dir)
-        file_path = os.path.join(project_root, "sankalp-insight-node", "exports", "sample_integration.json")
-        
-        if os.path.exists(file_path):
-            with open(file_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return data
-        else:
-            # Return empty structure if file doesn't exist
-            return {"items": []}
-    except Exception as e:
-        # Return empty structure on error
-        return {"items": [], "error": str(e)}
+    """Legacy integration export route (Sankalp dependency removed)."""
+    return {"items": []}
 
 # Scraped News Management Endpoints
 from pydantic import BaseModel
@@ -7633,15 +6990,16 @@ async def login(request: LoginRequest):
 
 @app.get("/health")
 def health():
+    from database import get_db_status
+
+    db_status = get_db_status()
     return {
-        "status": "healthy",
+        "status": "healthy" if db_status["connected"] else "degraded",
+        "app_status": "ok",
         "timestamp": datetime.now().isoformat(),
         "services": {
-            "database": {
-                "connected": True,
-                "type": "postgresql"
-            }
-        }
+            "database": db_status,
+        },
     }
 
 upload_router = APIRouter(route_class=BoundedUploadRoute)
@@ -8230,15 +7588,22 @@ async def run_quantum_bridge(
             source_type="quantum_bridge",
         )
     except QCGHardwareBlockedError as exc:
-        return _governed_error_response(
+        blocked_reason = getattr(exc, "blocked_reason", str(exc))
+        resp = _governed_error_response(
             trace_id=request_trace_id,
             status_code=503,
             error_code="QUANTUM_HARDWARE_BLOCKED",
-            message=str(exc),
+            message=blocked_reason,
             stage="quantum_execution",
             failed_step="QCG Hardware Availability Gate",
             source_type="quantum_bridge",
         )
+        body = json.loads(resp.body.decode("utf-8"))
+        body["status"] = "BLOCKED"
+        body["bridge_status"] = "BLOCKED"
+        body["execution_state"] = "BLOCKED"
+        body["blocked_reason"] = blocked_reason
+        return JSONResponse(status_code=503, content=body)
     except PermissionError as exc:
         return _governed_error_response(
             trace_id=request_trace_id,
@@ -8455,45 +7820,70 @@ async def get_system_telemetry():
     }
 
 
+class NewsFeedRefreshRequest(BaseModel):
+    feeds: Optional[List[Dict[str, str]]] = None
+    limit_per_feed: Optional[int] = None
+
+
+@app.get("/api/v1/news-feed/sources", dependencies=[Depends(require_read_access)])
+async def get_news_feed_sources():
+    """Return configured RSS news feed sources used by Samachar."""
+    from news_feed.rss_service import get_configured_feeds
+
+    sources = get_configured_feeds()
+    return {"success": True, "count": len(sources), "sources": sources}
+
+
+@app.get("/api/v1/news-feed", dependencies=[Depends(require_read_access)])
+async def get_samachar_news_feed(
+    category: str = "all",
+    search: str = "",
+    limit: int = 60,
+    refresh: bool = False,
+):
+    """Samachar's native RSS + persisted news feed endpoint."""
+    from database import get_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
+
+    db = get_db() if is_db_ready() else None
+    return await SamacharNewsFeedService.get_feed(
+        db=db,
+        category=category,
+        search=search,
+        limit=limit,
+        force_refresh=refresh,
+    )
+
+
+@app.post("/api/v1/news-feed/refresh", dependencies=[Depends(require_real_user)])
+async def refresh_samachar_news_feed(body: Optional[NewsFeedRefreshRequest] = None):
+    """Force-refresh Samachar RSS feeds and persist new articles into the database."""
+    from database import get_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
+
+    db = get_db() if is_db_ready() else None
+    custom_feeds = body.feeds if body else None
+    limit_per_feed = body.limit_per_feed if body else None
+    result = await SamacharNewsFeedService.refresh_feeds(
+        db=db,
+        custom_feeds=custom_feeds,
+        limit_per_feed=limit_per_feed,
+    )
+    return {"success": True, **result}
+
+
 @app.get("/api/v1/live-feed", dependencies=[Depends(require_read_access)])
 async def get_live_intelligence_feed():
     """
-    Real Samachar public feed combining persisted scraped news, public OutputStore
-    intelligence traces, and Sankalp exports (clearly tagged by origin).
+    Real Samachar public feed combining RSS-synced/scraped news in DB and public
+    OutputStore intelligence traces (no Sankalp export dependency).
     """
     from database import get_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
 
-    items: List[Dict[str, Any]] = []
-
-    if is_db_ready():
-        try:
-            for row in get_db().get_scraped_news(limit=30):
-                content_val = row.get("content")
-                parsed = {}
-                if isinstance(content_val, str) and content_val.strip().startswith("{"):
-                    try:
-                        parsed = json.loads(content_val)
-                    except json.JSONDecodeError:
-                        parsed = {}
-                elif isinstance(content_val, dict):
-                    parsed = content_val
-                title = parsed.get("title") or row.get("url") or f"Scraped Item {row.get('id')}"
-                description = parsed.get("description") or parsed.get("summary") or (
-                    content_val if isinstance(content_val, str) and not parsed else ""
-                )
-                items.append({
-                    "id": str(row.get("id") or ""),
-                    "title": str(title),
-                    "description": str(description),
-                    "summary": str(parsed.get("summary") or description or ""),
-                    "url": str(row.get("url") or ""),
-                    "source": str(parsed.get("source") or "Samachar DB"),
-                    "category": str(row.get("category") or "general"),
-                    "timestamp": str(row.get("scrapedAt") or ""),
-                    "origin": "scraped_db",
-                })
-        except Exception:
-            pass
+    db = get_db() if is_db_ready() else None
+    feed_result = await SamacharNewsFeedService.get_feed(db=db, limit=50)
+    items: List[Dict[str, Any]] = list(feed_result.get("items", []))
 
     for trace in _load_public_output_store_items(limit=20):
         trace_id = str(trace.get("trace_id") or "")
@@ -8516,28 +7906,11 @@ async def get_live_intelligence_feed():
             "origin": "output_store",
         })
 
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    weekly_path = os.path.join(project_root, "sankalp-insight-node", "exports", "weekly_report.json")
-    sankalp_generated_at = None
-    if os.path.isfile(weekly_path):
-        try:
-            weekly = json.loads(Path(weekly_path).read_text(encoding="utf-8"))
-            sankalp_generated_at = weekly.get("generated_at")
-            for s_item in weekly.get("items", []):
-                if not isinstance(s_item, dict):
-                    continue
-                items.append({
-                    **s_item,
-                    "origin": "sankalp_export",
-                })
-        except (OSError, json.JSONDecodeError):
-            pass
-
     return {
         "success": True,
         "count": len(items),
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "sankalp_snapshot_generated_at": sankalp_generated_at,
+        "sources_count": feed_result.get("sources_count", 0),
         "items": items,
     }
 
@@ -8686,6 +8059,18 @@ from runtime.quantum_bridge_client import create_quantum_bridge_router
 
 app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
 app.include_router(create_quantum_bridge_router(dependencies=[Depends(require_real_user)]))
+
+
+@app.get("/api/v1/stt/health", dependencies=[Depends(require_read_access)], tags=["STT"])
+async def stt_health():
+    from runtime.stt_client import STTClient
+    return await STTClient().check_health()
+
+
+@app.post("/api/v1/stt/transcribe", dependencies=[Depends(require_real_user)], tags=["STT"])
+async def stt_transcribe(audio: UploadFile = File(...)):
+    from runtime.stt_client import STTClient
+    return await STTClient().transcribe_upload(audio)
 
 
 if __name__ == "__main__":

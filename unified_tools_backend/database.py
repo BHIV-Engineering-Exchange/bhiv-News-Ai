@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 import asyncio
 from pymongo import MongoClient
-from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
+from pymongo.errors import ConnectionFailure, PyMongoError, ServerSelectionTimeoutError
 from dotenv import load_dotenv
 
 # Load environment variables from .env file (development)
@@ -565,7 +565,7 @@ def init_db():
             _db_manager = DatabaseManager()
         _db_connection_error = None
         return _db_manager
-    except (EnvironmentError, ConnectionError) as e:
+    except (EnvironmentError, ConnectionError, PyMongoError) as e:
         _db_connection_error = str(e)
         print(f"Database initialization failed: {e}", file=sys.stderr)
         return None
@@ -586,3 +586,67 @@ def is_db_ready() -> bool:
     """Check if database is ready"""
     global _db_manager
     return _db_manager is not None
+
+
+def _sanitize_db_error(error_text: Optional[str]) -> Optional[str]:
+    """Strip any connection URIs or credentials from database error strings."""
+    if not error_text:
+        return None
+    import re
+    sanitized = re.sub(r"[a-zA-Z0-9+.-]+://[^\s]+", "<redacted-uri>", str(error_text))
+    return sanitized.splitlines()[0][:240]
+
+
+def get_db_status() -> Dict[str, Any]:
+    """Return live database readiness, active backend type, and sanitized error state."""
+    global _db_manager, _db_connection_error
+
+    if _db_manager is None and _db_connection_error is None:
+        init_db()
+
+    if _db_manager is None:
+        return {
+            "connected": False,
+            "initialized": False,
+            "type": "unavailable",
+            "error": _sanitize_db_error(_db_connection_error) or "Database not initialized",
+        }
+
+    if _db_manager.use_sqlite:
+        try:
+            conn = _db_manager._open_sqlite_connection()
+            try:
+                conn.execute("SELECT 1").fetchone()
+            finally:
+                _db_manager._close_sqlite_connection(conn)
+            return {
+                "connected": True,
+                "initialized": True,
+                "type": "sqlite",
+                "error": None,
+            }
+        except Exception as exc:
+            return {
+                "connected": False,
+                "initialized": True,
+                "type": "sqlite",
+                "error": _sanitize_db_error(str(exc)),
+            }
+
+    try:
+        if _db_manager.client is None or _db_manager.db is None:
+            raise ConnectionError("MongoDB client is not initialized")
+        _db_manager.client.admin.command("ping")
+        return {
+            "connected": True,
+            "initialized": True,
+            "type": "mongodb",
+            "error": None,
+        }
+    except Exception as exc:
+        return {
+            "connected": False,
+            "initialized": True,
+            "type": "mongodb",
+            "error": _sanitize_db_error(str(exc)),
+        }

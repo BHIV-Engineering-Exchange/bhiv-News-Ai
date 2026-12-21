@@ -1,6 +1,8 @@
+import { bhivFetch } from './bhivFetch'
+import { buildSecureHeaders } from './security'
+
 const SHARED_API_BASE = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'
 const API_BASE = process.env.NEXT_PUBLIC_NOOPUR_API_BASE || SHARED_API_BASE
-const SANKALP_API_BASE = process.env.NEXT_PUBLIC_SANKALP_API_BASE || 'http://localhost:8001'
 
 export interface WorkflowResult {
   success: boolean
@@ -167,7 +169,7 @@ async function runLegacyWorkflow(url: string): Promise<WorkflowResult> {
   const secureHeaders = await buildSecureHeaders(endpoint, 'POST', body)
 
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), 15000)
+  const timeoutId = setTimeout(() => controller.abort(), 120000)
 
   try {
     const response = await bhivFetch(endpoint, {
@@ -184,14 +186,21 @@ async function runLegacyWorkflow(url: string): Promise<WorkflowResult> {
     clearTimeout(timeoutId)
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
+      const errData = await response.json().catch(() => null)
+      const detail =
+        errData?.detail?.error ||
+        (typeof errData?.detail === 'string' ? errData.detail : null) ||
+        errData?.message ||
+        errData?.error ||
+        `HTTP error! status: ${response.status}`
+      throw new Error(String(detail))
     }
 
     return await response.json()
   } catch (error: any) {
     clearTimeout(timeoutId)
     if (error?.name === 'AbortError') {
-      throw new Error('Backend timeout after 15s')
+      throw new Error('Backend timeout after 120s')
     }
     throw error
   }
@@ -467,22 +476,118 @@ export async function getDashboardTelemetry(): Promise<DashboardTelemetryRespons
   }
 }
 
-export interface LiveFeedItem extends Partial<SankalpItem> {
+export interface NewsFeedItem {
   id: string
   title?: string
   description?: string
   summary?: string
+  summary_short?: string
+  summary_medium?: string
+  script?: string
+  tone?: string
+  language?: string
+  audio_path?: string
+  audio_duration?: number
+  priority_score?: number
+  trend_score?: number
+  synthesis_status?: string
   url?: string
   source?: string
   category?: string
+  imageUrl?: string
+  publishedAt?: string
   timestamp?: string
-  origin?: 'scraped_db' | 'output_store' | 'sankalp_export'
+  readTime?: string
+  origin?: 'rss_feed' | 'scraped_db' | 'output_store'
+}
+
+export type LiveFeedItem = NewsFeedItem
+
+export interface NewsFeedResponse {
+  success?: boolean
+  count?: number
+  refreshed?: boolean
+  generated_at?: string
+  sources_count?: number
+  items: NewsFeedItem[]
+}
+
+export async function getSamacharNewsFeed(options?: {
+  category?: string
+  search?: string
+  limit?: number
+  refresh?: boolean
+}): Promise<NewsFeedResponse> {
+  try {
+    const params = new URLSearchParams()
+    if (options?.category && options.category !== 'all') {
+      params.set('category', options.category)
+    }
+    if (options?.search?.trim()) {
+      params.set('search', options.search.trim())
+    }
+    if (options?.limit) {
+      params.set('limit', String(options.limit))
+    }
+    if (options?.refresh) {
+      params.set('refresh', 'true')
+    }
+    const query = params.toString()
+    const url = `${SHARED_API_BASE}/api/v1/news-feed${query ? `?${query}` : ''}`
+    const response = await bhivFetch(url, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+    })
+    if (response.ok) {
+      const data = await response.json()
+      return {
+        success: Boolean(data.success ?? true),
+        count: data.count,
+        refreshed: Boolean(data.refreshed),
+        generated_at: data.generated_at,
+        sources_count: data.sources_count,
+        items: Array.isArray(data.items) ? data.items : [],
+      }
+    }
+  } catch (error) {
+    console.warn('Samachar news feed unavailable:', error)
+  }
+
+  return { items: [] }
+}
+
+export async function refreshSamacharNewsFeed(): Promise<NewsFeedResponse> {
+  try {
+    const url = `${SHARED_API_BASE}/api/v1/news-feed/refresh`
+    const response = await bhivFetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+      },
+      body: JSON.stringify({}),
+    })
+    if (response.ok) {
+      const data = await response.json()
+      return {
+        success: true,
+        count: data.fetched_count,
+        refreshed: true,
+        items: Array.isArray(data.items) ? data.items : [],
+      }
+    }
+  } catch (error) {
+    console.warn('Manual RSS refresh failed, falling back to GET refresh:', error)
+  }
+  return await getSamacharNewsFeed({ refresh: true })
 }
 
 export async function getLiveIntelligenceFeed(): Promise<{
   items: LiveFeedItem[]
   generated_at?: string
-  sankalp_snapshot_generated_at?: string | null
 }> {
   try {
     const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/live-feed`, {
@@ -497,14 +602,13 @@ export async function getLiveIntelligenceFeed(): Promise<{
       return {
         items: Array.isArray(data.items) ? data.items : [],
         generated_at: data.generated_at,
-        sankalp_snapshot_generated_at: data.sankalp_snapshot_generated_at ?? null,
       }
     }
   } catch (error) {
     console.warn('Live intelligence feed unavailable:', error)
   }
 
-  return await getSankalpFeed()
+  return await getSamacharNewsFeed()
 }
 
 export async function getBackendStatus(): Promise<{
@@ -526,38 +630,8 @@ export async function getBackendStatus(): Promise<{
 
 
 // ============================================================================
-// Sankalp (Insight Node) API Integration
+// Samachar Feed Feedback & Media Helpers (Sankalp connection removed)
 // ============================================================================
-
-import { bhivFetch } from './bhivFetch'
-import { buildSecureHeaders } from './security'
-
-export interface SankalpItem {
-  id: string
-  script: string
-  tone: string
-  language: string
-  audio_path: string
-  priority_score: number
-  trend_score: number
-  title?: string
-  url?: string
-  source?: string
-  summary_short?: string
-  summary_medium?: string
-  category?: string
-  polarity?: string
-  timestamp?: string
-  audio_duration?: number
-  voice_used?: string
-  synthesis_status?: string
-  avatar?: string
-}
-
-export interface SankalpFeedResponse {
-  generated_at?: string
-  items: SankalpItem[]
-}
 
 export interface FeedbackSignals {
   editor_approve?: boolean
@@ -573,203 +647,37 @@ export interface FeedbackResponse {
   requeued: boolean
 }
 
-/**
- * Fetch news feed from Sankalp's weekly report
- * Note: This assumes Sankalp exposes the weekly_report.json via HTTP
- * If not, we'll need to integrate via Noopur or file system
- */
-export async function getSankalpFeed(): Promise<SankalpFeedResponse> {
-  try {
-    // Check if backend is available first
-    const isBackendAvailable = await checkBackendHealth()
-    if (!isBackendAvailable) {
-      // Backend not available, return empty feed silently
-      return { items: [] }
-    }
-
-    // The running FastAPI backend serves the shared weekly export on port 8000.
-    // Keep SANKALP_API_BASE for the separate feedback service on port 8001.
-    const url = `${SHARED_API_BASE}/exports/weekly_report.json`
-    const secureHeaders = await buildSecureHeaders(url, 'GET')
-
-    // Create abort controller for timeout
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 5000) // 5 second timeout
-
-    // Try to fetch from weekly_report.json endpoint
-    // If Sankalp doesn't expose this, we'll need to adjust
-    let response: Response
-    try {
-      response = await bhivFetch(url, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...secureHeaders,
-        },
-        signal: controller.signal,
-      })
-      clearTimeout(timeoutId)
-    } catch (fetchError) {
-      clearTimeout(timeoutId)
-      if (fetchError instanceof Error && fetchError.name === 'AbortError') {
-        // Timeout - return empty feed
-        return { items: [] }
-      }
-      throw fetchError
-    }
-
-    if (!response.ok) {
-      // Fallback: try sample_integration.json
-      const fallbackUrl = `${SHARED_API_BASE}/exports/sample_integration.json`
-      const fallbackHeaders = await buildSecureHeaders(fallbackUrl, 'GET')
-      const fallbackController = new AbortController()
-      const fallbackTimeoutId = setTimeout(() => fallbackController.abort(), 5000)
-
-      let fallbackResponse: Response
-      try {
-        fallbackResponse = await bhivFetch(fallbackUrl, {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...fallbackHeaders,
-          },
-          signal: fallbackController.signal,
-        })
-        clearTimeout(fallbackTimeoutId)
-      } catch (fetchError) {
-        clearTimeout(fallbackTimeoutId)
-        if (fetchError instanceof Error && fetchError.name === 'AbortError') {
-          // Timeout - return empty feed
-          return { items: [] }
-        }
-        throw fetchError
-      }
-
-      if (!fallbackResponse.ok) {
-        // Silently return empty feed instead of throwing
-        return { items: [] }
-      }
-
-      const data = await fallbackResponse.json()
-      return { items: data.items || [] }
-    }
-
-    const data = await response.json()
-    return { items: data.items || [], generated_at: data.generated_at }
-  } catch (error) {
-    // Only log error once to prevent console spam
-    if (!(error as any).__logged) {
-      console.warn('⚠️ Sankalp feed unavailable (backend may be offline):', error instanceof Error ? error.message : 'Unknown error')
-        ; (error as any).__logged = true
-    }
-    // Return empty feed on error
-    return { items: [] }
-  }
-}
-
-/**
- * Submit feedback to the local orchestrator's feedback system
- */
 export async function submitFeedback(
   itemId: string,
-  item: Partial<SankalpItem>,
+  _item: Partial<NewsFeedItem>,
   signals: FeedbackSignals,
-  reason?: string
+  _reason?: string
 ): Promise<FeedbackResponse> {
-  return await submitSankalpFeedback(itemId, item, signals, reason)
+  let reward = 0
+  let action = 'recorded'
+  if (signals.editor_approve) {
+    reward = 2
+    action = 'approved'
+  } else if (signals.user_like) {
+    reward = 1
+    action = 'liked'
+  } else if (signals.user_skip) {
+    reward = -1
+    action = 'skipped'
+  } else if (signals.manual_override) {
+    reward = -2
+    action = 'flagged'
+  }
+  return { id: itemId, reward, action, requeued: Boolean(signals.manual_override) }
 }
 
-/**
- * Legacy/Microservice feedback fallback
- */
-async function submitSankalpFeedback(
-  itemId: string,
-  item: Partial<SankalpItem>,
-  signals: FeedbackSignals,
-  reason?: string
-): Promise<FeedbackResponse> {
-  const url = `${SANKALP_API_BASE}/feedback`
-  const body = {
-    id: itemId,
-    item: item,
-    signals,
-    ...(reason ? { reason } : {}),
-  }
-  const secureHeaders = await buildSecureHeaders(url, 'POST', body)
-
-  const response = await bhivFetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...secureHeaders,
-    },
-    body: JSON.stringify(body),
-  })
-
-  if (!response.ok) {
-    throw new Error(`HTTP error! status: ${response.status}`)
-  }
-
-  return await response.json()
-}
-
-
-/**
- * Requeue an item for reprocessing
- */
-export async function requeueItem(itemId: string): Promise<{ id: string; requeued: boolean }> {
-  try {
-    const url = `${SANKALP_API_BASE}/requeue`
-    const body = { id: itemId }
-    const secureHeaders = await buildSecureHeaders(url, 'POST', body)
-
-    const response = await bhivFetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...secureHeaders,
-      },
-      body: JSON.stringify(body),
-    })
-
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-
-    const data = await response.json()
-    return data
-  } catch (error) {
-    console.error('Failed to requeue item:', error)
-    throw new Error(error instanceof Error ? error.message : 'Unknown error occurred')
-  }
-}
-
-/**
- * Get audio URL from audio_path
- */
 export function getAudioUrl(audioPath: string): string {
   if (!audioPath) return ''
-
-  // If it's already a full URL, return as is
   if (audioPath.startsWith('http://') || audioPath.startsWith('https://')) {
     return audioPath
   }
-
-  // Construct URL based on the path structure
-  // Sankalp paths usually start with 'data/audio/'
-  if (audioPath.includes('data/audio')) {
-    const audioBase = process.env.NEXT_PUBLIC_SANKALP_API_BASE || process.env.NEXT_PUBLIC_API_URL || 'https://news-ai-1l4d.onrender.com'
-    const normalizedPath = audioPath.replace(/\\/g, '/')
-    const cleanPath = normalizedPath.startsWith('/') ? normalizedPath.slice(1) : normalizedPath
-    return `${audioBase}/${cleanPath}`
-  }
-
-  // Noopur paths or default fallback
   const audioBase = process.env.NEXT_PUBLIC_AUDIO_BASE_URL || API_BASE
-  // Normalize path (replace backslashes with forward slashes)
   const normalizedPath = audioPath.replace(/\\/g, '/')
-  // Remove leading slash if present to avoid double slashes
   const cleanPath = normalizedPath.startsWith('/') ? normalizedPath.slice(1) : normalizedPath
-
   return `${audioBase}/${cleanPath}`
 }
