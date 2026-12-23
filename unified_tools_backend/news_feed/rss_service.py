@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import os
+import re
 from threading import Lock
 import time
 from typing import Any, Dict, List, Optional
@@ -25,6 +26,16 @@ DEFAULT_RSS_FEEDS: List[Dict[str, str]] = [
         "source": "Google News India",
         "category": "general",
         "url": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en",
+    },
+    {
+        "source": "Economic Times Markets",
+        "category": "markets",
+        "url": "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
+    },
+    {
+        "source": "LiveMint Markets",
+        "category": "markets",
+        "url": "https://www.livemint.com/rss/markets",
     },
     {
         "source": "BBC World",
@@ -301,6 +312,8 @@ def _row_to_feed_item(row: Dict[str, Any]) -> Dict[str, Any]:
         "scrapedAt": str(row.get("scrapedAt") or published),
         "readTime": parsed.get("readTime") or _estimate_read_time(description),
         "origin": origin,
+        **({"tickers": parsed["tickers"]} if isinstance(parsed.get("tickers"), list) else {}),
+        **({"market_sentiment": parsed["market_sentiment"]} if parsed.get("market_sentiment") else {}),
     }
 
 
@@ -324,13 +337,102 @@ def _persist_feed_items(db: Any, items: List[Dict[str, Any]]) -> int:
     return saved
 
 
+_TREND_STOPWORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "into", "over", "after",
+    "amid", "under", "about", "amidst", "will", "says", "said", "reports", "news",
+    "update", "updates", "live", "today", "market", "markets", "stock", "stocks",
+    "india", "indian", "world", "global", "new", "more", "than", "why", "how",
+}
+
+
+def _extract_trend_tokens(item: Dict[str, Any]) -> tuple[set[str], set[str]]:
+    title = str(item.get("title") or "").lower()
+    words = {
+        tok
+        for tok in re.findall(r"[a-z0-9]{3,}", title)
+        if tok not in _TREND_STOPWORDS and not tok.isdigit()
+    }
+    tickers = {
+        str(t).strip().upper()
+        for t in (item.get("tickers") or [])
+        if str(t).strip()
+    }
+    return words, tickers
+
+
+def _base_source_key(source: Any) -> str:
+    raw = str(source or "unknown").strip().lower()
+    if " (" in raw:
+        raw = raw.split(" (", 1)[0].strip()
+    return raw
+
+
+def _parse_iso_dt(raw: Any) -> Optional[datetime]:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _annotate_trending(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Compute multi-source story cluster scores (trend_sources, trend_score, is_trending)."""
+    if not items:
+        return items
+
+    parsed_times = [_parse_iso_dt(item.get("publishedAt") or item.get("timestamp")) for item in items]
+    valid_times = [dt for dt in parsed_times if dt is not None]
+    reference_now = max(valid_times) if valid_times else datetime.now(timezone.utc)
+    tokens_by_idx = [_extract_trend_tokens(item) for item in items]
+
+    for idx, item in enumerate(items):
+        words_i, tickers_i = tokens_by_idx[idx]
+        dt_i = parsed_times[idx]
+        age_hours = (
+            max(0.0, (reference_now - dt_i).total_seconds() / 3600.0)
+            if dt_i is not None
+            else 12.0
+        )
+        matched_sources = {_base_source_key(item.get("source"))}
+
+        if age_hours <= 12.0 and (words_i or tickers_i):
+            for jdx, other in enumerate(items):
+                if idx == jdx:
+                    continue
+                dt_j = parsed_times[jdx]
+                if dt_j is not None and abs((reference_now - dt_j).total_seconds()) / 3600.0 > 12.0:
+                    continue
+                words_j, tickers_j = tokens_by_idx[jdx]
+                shared_words = words_i & words_j
+                shared_tickers = tickers_i & tickers_j
+                union_count = len(words_i | words_j) or 1
+                jaccard = len(shared_words) / union_count
+                if (len(shared_words) >= 2 and jaccard >= 0.25) or (shared_tickers and len(shared_words) >= 1) or len(shared_words) >= 3:
+                    matched_sources.add(_base_source_key(other.get("source")))
+
+        source_count = len(matched_sources)
+        recency_weight = max(0.2, 1.0 - (age_hours / 12.0))
+        item["trend_sources"] = source_count
+        item["trend_score"] = round(source_count * recency_weight, 2)
+        item["is_trending"] = source_count >= 2
+
+    return items
+
+
 class SamacharNewsFeedService:
-    """Fetches, caches, and persists Samachar's native RSS news feed."""
+    """Fetches, caches, and persists Samachar's native RSS and market news feeds."""
 
     _lock = Lock()
     _cached_items: List[Dict[str, Any]] = []
     _last_refresh_epoch: float = 0.0
     _feed_errors: Dict[str, str] = {}
+    _cached_marketaux_items: List[Dict[str, Any]] = []
+    _last_marketaux_epoch: float = 0.0
 
     @classmethod
     def reset_cache(cls) -> None:
@@ -338,6 +440,8 @@ class SamacharNewsFeedService:
             cls._cached_items = []
             cls._last_refresh_epoch = 0.0
             cls._feed_errors = {}
+            cls._cached_marketaux_items = []
+            cls._last_marketaux_epoch = 0.0
 
     @staticmethod
     def _live_rss_disabled() -> bool:
@@ -346,11 +450,11 @@ class SamacharNewsFeedService:
 
     @staticmethod
     def _cache_ttl_seconds() -> float:
-        raw = (os.getenv("SAMACHAR_RSS_CACHE_TTL_SECONDS") or "900").strip()
+        raw = (os.getenv("SAMACHAR_RSS_CACHE_TTL_SECONDS") or "300").strip()
         try:
             return max(30.0, float(raw))
         except ValueError:
-            return 900.0
+            return 300.0
 
     @staticmethod
     def _max_items_per_feed() -> int:
@@ -359,6 +463,188 @@ class SamacharNewsFeedService:
             return max(1, min(30, int(raw)))
         except ValueError:
             return 8
+
+    @staticmethod
+    def _clean_api_key(env_name: str) -> Optional[str]:
+        val = (os.getenv(env_name) or "").strip()
+        if not val or val.lower().startswith(("your_", "replace_", "placeholder")):
+            return None
+        return val
+
+    @classmethod
+    def _is_recent_enough(cls, published_iso: str) -> bool:
+        if cls._live_rss_disabled():
+            return True
+        raw_days = (os.getenv("SAMACHAR_FEED_MAX_AGE_DAYS") or "7").strip()
+        try:
+            max_days = max(0, int(raw_days))
+        except ValueError:
+            max_days = 7
+        if max_days <= 0 or not published_iso:
+            return True
+        try:
+            dt = datetime.fromisoformat(published_iso.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).total_seconds() / 86400.0
+            return age_days <= max_days
+        except ValueError:
+            return True
+
+    @classmethod
+    async def _fetch_finnhub_news(
+        cls,
+        client: httpx.AsyncClient,
+        limit: int,
+    ) -> tuple[str, List[Dict[str, Any]], Optional[str]]:
+        api_key = cls._clean_api_key("FINNHUB_API_KEY")
+        if not api_key:
+            return "Finnhub Markets", [], None
+        try:
+            resp = await client.get(
+                "https://finnhub.io/api/v1/news",
+                params={"category": "general", "token": api_key},
+                headers={"User-Agent": "BHIV-Samachar-NewsFeed/1.0"},
+            )
+            resp.raise_for_status()
+            rows = resp.json()
+            if not isinstance(rows, list):
+                return "Finnhub Markets", [], "Unexpected Finnhub response format"
+            items: List[Dict[str, Any]] = []
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for entry in rows[: max(1, min(20, limit))]:
+                if not isinstance(entry, dict):
+                    continue
+                headline = str(entry.get("headline") or "").strip()
+                url = str(entry.get("url") or "").strip()
+                if not headline or not url:
+                    continue
+                summary = str(entry.get("summary") or headline).strip()
+                epoch = entry.get("datetime")
+                if isinstance(epoch, (int, float)) and epoch > 0:
+                    published_iso = datetime.fromtimestamp(float(epoch), tz=timezone.utc).isoformat()
+                else:
+                    published_iso = now_iso
+                raw_related = str(entry.get("related") or "")
+                tickers = [t.strip().upper() for t in raw_related.split(",") if t.strip()][:5]
+                src_label = str(entry.get("source") or "Finnhub").strip()
+                items.append(
+                    {
+                        "id": _make_item_id(url, headline),
+                        "title": headline,
+                        "description": summary[:500],
+                        "summary": summary[:500],
+                        "url": url,
+                        "source": f"Finnhub ({src_label})" if src_label.lower() != "finnhub" else "Finnhub",
+                        "category": "markets",
+                        "imageUrl": str(entry.get("image") or "").strip() or None,
+                        "publishedAt": published_iso,
+                        "timestamp": published_iso,
+                        "scrapedAt": now_iso,
+                        "readTime": _estimate_read_time(summary),
+                        "origin": "market_api",
+                        **({"tickers": tickers} if tickers else {}),
+                    }
+                )
+            return "Finnhub Markets", items, None
+        except Exception as exc:
+            return "Finnhub Markets", [], str(exc)
+
+    @classmethod
+    async def _fetch_marketaux_news(
+        cls,
+        client: httpx.AsyncClient,
+        limit: int,
+    ) -> tuple[str, List[Dict[str, Any]], Optional[str]]:
+        api_key = cls._clean_api_key("MARKETAUX_API_KEY")
+        if not api_key:
+            return "Marketaux", [], None
+
+        raw_interval = (os.getenv("SAMACHAR_MARKETAUX_MIN_INTERVAL_SECONDS") or "1200").strip()
+        try:
+            min_interval = max(60.0, float(raw_interval))
+        except ValueError:
+            min_interval = 1200.0
+
+        with cls._lock:
+            if cls._cached_marketaux_items and (time.time() - cls._last_marketaux_epoch) < min_interval:
+                return "Marketaux", [dict(x) for x in cls._cached_marketaux_items], None
+
+        try:
+            resp = await client.get(
+                "https://api.marketaux.com/v1/news/all",
+                params={"language": "en", "limit": max(1, min(3, limit)), "api_token": api_key},
+                headers={"User-Agent": "BHIV-Samachar-NewsFeed/1.0"},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                return "Marketaux", [], "Unexpected Marketaux response format"
+
+            items: List[Dict[str, Any]] = []
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for entry in rows:
+                if not isinstance(entry, dict):
+                    continue
+                title = str(entry.get("title") or "").strip()
+                url = str(entry.get("url") or "").strip()
+                if not title or not url:
+                    continue
+                summary = str(entry.get("description") or entry.get("snippet") or title).strip()
+                published_iso = _normalize_timestamp(entry.get("published_at"))
+                tickers: List[str] = []
+                sentiment_scores: List[float] = []
+                for ent in entry.get("entities") or []:
+                    if not isinstance(ent, dict):
+                        continue
+                    sym = str(ent.get("symbol") or "").strip().upper()
+                    if sym and sym not in tickers:
+                        tickers.append(sym)
+                    sc = ent.get("sentiment_score")
+                    if isinstance(sc, (int, float)):
+                        sentiment_scores.append(float(sc))
+
+                market_sentiment: Optional[str] = None
+                if sentiment_scores:
+                    avg_sent = sum(sentiment_scores) / len(sentiment_scores)
+                    if avg_sent >= 0.15:
+                        market_sentiment = "bullish"
+                    elif avg_sent <= -0.15:
+                        market_sentiment = "bearish"
+                    else:
+                        market_sentiment = "neutral"
+
+                src_label = str(entry.get("source") or "Marketaux").strip()
+                items.append(
+                    {
+                        "id": _make_item_id(url, title),
+                        "title": title,
+                        "description": summary[:500],
+                        "summary": summary[:500],
+                        "url": url,
+                        "source": f"Marketaux ({src_label})" if src_label else "Marketaux",
+                        "category": "markets",
+                        "imageUrl": str(entry.get("image_url") or "").strip() or None,
+                        "publishedAt": published_iso,
+                        "timestamp": published_iso,
+                        "scrapedAt": now_iso,
+                        "readTime": _estimate_read_time(summary),
+                        "origin": "market_api",
+                        **({"tickers": tickers[:5]} if tickers else {}),
+                        **({"market_sentiment": market_sentiment} if market_sentiment else {}),
+                    }
+                )
+
+            with cls._lock:
+                cls._cached_marketaux_items = [dict(x) for x in items]
+                cls._last_marketaux_epoch = time.time()
+
+            return "Marketaux", items, None
+        except Exception as exc:
+            with cls._lock:
+                cached_copy = [dict(x) for x in cls._cached_marketaux_items]
+            return "Marketaux", cached_copy, str(exc)
 
     @classmethod
     async def _fetch_single_feed(
@@ -394,14 +680,18 @@ class SamacharNewsFeedService:
         seen_ids: set[str] = set()
 
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            results = await asyncio.gather(
-                *(cls._fetch_single_feed(client, feed, limit) for feed in feeds)
-            )
+            tasks = [cls._fetch_single_feed(client, feed, limit) for feed in feeds]
+            if not cls._live_rss_disabled():
+                tasks.append(cls._fetch_finnhub_news(client, limit=max(limit, 12)))
+                tasks.append(cls._fetch_marketaux_news(client, limit=3))
+            results = await asyncio.gather(*tasks)
 
         for source, items, err in results:
             if err:
                 errors[source] = err
             for item in items:
+                if not cls._is_recent_enough(str(item.get("publishedAt") or item.get("timestamp") or "")):
+                    continue
                 item_id = item["id"]
                 if item_id in seen_ids:
                     continue
@@ -434,6 +724,7 @@ class SamacharNewsFeedService:
         search: str = "",
         limit: int = 60,
         force_refresh: bool = False,
+        sort_by: str = "latest",
     ) -> Dict[str, Any]:
         refreshed = False
         with cls._lock:
@@ -464,6 +755,10 @@ class SamacharNewsFeedService:
 
         filtered: List[Dict[str, Any]] = []
         for item in merged_by_id.values():
+            if item.get("origin") != "scraped_db" and not cls._is_recent_enough(
+                str(item.get("publishedAt") or item.get("timestamp") or "")
+            ):
+                continue
             item_cat = str(item.get("category") or "general").lower()
             if cat_filter and cat_filter != "all" and item_cat != cat_filter:
                 continue
@@ -473,18 +768,31 @@ class SamacharNewsFeedService:
                     continue
             filtered.append(item)
 
-        # Keep manually scraped / custom DB articles before bulk RSS items within same recency tier
-        scraped_first = sorted(
-            [row for row in filtered if row.get("origin") == "scraped_db"],
-            key=lambda row: str(row.get("timestamp") or ""),
-            reverse=True,
-        )
-        rss_rest = sorted(
-            [row for row in filtered if row.get("origin") != "scraped_db"],
-            key=lambda row: str(row.get("timestamp") or ""),
-            reverse=True,
-        )
-        ordered = (scraped_first + rss_rest)[: max(1, min(200, limit))]
+        filtered = _annotate_trending(filtered)
+
+        if (sort_by or "latest").strip().lower() == "trending":
+            ordered = sorted(
+                filtered,
+                key=lambda row: (
+                    1 if row.get("is_trending") else 0,
+                    float(row.get("trend_score") or 0.0),
+                    str(row.get("timestamp") or ""),
+                ),
+                reverse=True,
+            )[: max(1, min(200, limit))]
+        else:
+            # Keep manually scraped / custom DB articles before bulk RSS items within same recency tier
+            scraped_first = sorted(
+                [row for row in filtered if row.get("origin") == "scraped_db"],
+                key=lambda row: str(row.get("timestamp") or ""),
+                reverse=True,
+            )
+            rss_rest = sorted(
+                [row for row in filtered if row.get("origin") != "scraped_db"],
+                key=lambda row: str(row.get("timestamp") or ""),
+                reverse=True,
+            )
+            ordered = (scraped_first + rss_rest)[: max(1, min(200, limit))]
 
         return {
             "success": True,

@@ -19,7 +19,12 @@ interface NewsItem {
   publishedAt: string
   readTime?: string
   isScraped?: boolean
-  origin?: 'rss_feed' | 'scraped_db' | 'output_store'
+  origin?: 'rss_feed' | 'scraped_db' | 'output_store' | 'market_api'
+  tickers?: string[]
+  market_sentiment?: string
+  trend_score?: number
+  trend_sources?: number
+  is_trending?: boolean
   relatedVideos?: Array<{
     title?: string
     url?: string
@@ -35,6 +40,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [newsItems, setNewsItems] = useState<NewsItem[]>([])
+  const [sortBy, setSortBy] = useState<'latest' | 'trending'>('latest')
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [activeVideo, setActiveVideo] = useState<{
     article: NewsItem
@@ -93,13 +99,13 @@ export default function Home() {
     }
   }
 
-  const loadNewsFeed = async (forceRefresh = false) => {
+  const loadNewsFeed = async (forceRefresh = false, nextSort: 'latest' | 'trending' = sortBy) => {
     if (forceRefresh) {
       setIsRefreshing(true)
     }
     let feedItems: NewsItem[] = []
     try {
-      const feed = await getSamacharNewsFeed({ refresh: forceRefresh, limit: 60 })
+      const feed = await getSamacharNewsFeed({ refresh: forceRefresh, limit: 80, sortBy: nextSort })
       feedItems = feed.items.map((item: NewsFeedItem) => {
         const descriptionText =
           typeof item.description === 'string' && item.description
@@ -120,6 +126,11 @@ export default function Home() {
           readTime: item.readTime,
           origin: item.origin || 'rss_feed',
           isScraped: item.origin === 'scraped_db',
+          tickers: Array.isArray(item.tickers) ? item.tickers : undefined,
+          market_sentiment: item.market_sentiment,
+          trend_score: item.trend_score,
+          trend_sources: item.trend_sources,
+          is_trending: Boolean(item.is_trending),
         }
       })
     } catch {
@@ -131,7 +142,11 @@ export default function Home() {
     }
 
     const saved = mapSavedItemsToNews(await getSavedNews())
-    const finalNews = mergeByUrl([...saved, ...feedItems])
+    const userScrapedOnly = saved.filter(item => item.isScraped)
+    const finalNews =
+      nextSort === 'trending'
+        ? feedItems
+        : mergeByUrl([...feedItems.filter(i => i.isScraped), ...userScrapedOnly, ...feedItems])
 
     const deleted = JSON.parse(localStorage.getItem('deleted_articles') || '[]')
     const filtered = finalNews.filter(item => !deleted.includes(item.id))
@@ -141,6 +156,7 @@ export default function Home() {
 
   const categories = [
     { id: 'all', name: 'All', icon: Globe },
+    { id: 'markets', name: 'Markets', icon: TrendingUp },
     { id: 'sports', name: 'Sports', icon: Trophy },
     { id: 'politics', name: 'Politics', icon: Landmark },
     { id: 'technology', name: 'Technology', icon: TrendingUp },
@@ -159,7 +175,10 @@ export default function Home() {
     // Safety check: ensure item has required properties
     if (!item || typeof item !== 'object') return false
 
-    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory
+    const matchesCategory =
+      selectedCategory === 'all' ||
+      item.category === selectedCategory ||
+      (selectedCategory === 'business' && item.category === 'markets')
     const title = String(item.title || '')
     const description = String(item.description || '')
     const matchesSearch = title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -216,7 +235,7 @@ export default function Home() {
           <p className="text-gray-400 text-lg">
             Browse the latest news from trusted sources worldwide. Scraped articles appear first. Click any article to analyze it with AI.
           </p>
-          <div className="mt-4 flex items-center space-x-4">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               onClick={() => void loadNewsFeed(true)}
               disabled={isRefreshing}
@@ -225,6 +244,35 @@ export default function Home() {
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>{isRefreshing ? 'Refreshing RSS...' : 'Refresh Feed'}</span>
             </button>
+            <div className="inline-flex rounded-lg border border-white/15 bg-black/40 p-0.5">
+              <button
+                onClick={() => {
+                  setSortBy('latest')
+                  void loadNewsFeed(false, 'latest')
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  sortBy === 'latest'
+                    ? 'bg-purple-500 text-white'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+              >
+                Latest
+              </button>
+              <button
+                onClick={() => {
+                  setSortBy('trending')
+                  void loadNewsFeed(false, 'trending')
+                }}
+                className={`inline-flex items-center space-x-1 px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  sortBy === 'trending'
+                    ? 'bg-gradient-to-r from-orange-500 to-pink-500 text-white'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Trending</span>
+              </button>
+            </div>
             <button
               onClick={async () => {
                 if (confirm('Clear all saved news?')) {
@@ -349,6 +397,37 @@ export default function Home() {
                 <p className="text-gray-400 text-sm mb-4 line-clamp-3">
                   {news.description}
                 </p>
+
+                {((news.is_trending && (news.trend_sources ?? 0) >= 2) || (news.tickers && news.tickers.length > 0) || news.market_sentiment) && (
+                  <div className="flex flex-wrap items-center gap-1.5 mb-4">
+                    {news.is_trending && (news.trend_sources ?? 0) >= 2 && (
+                      <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/30">
+                        Trending · {news.trend_sources} sources
+                      </span>
+                    )}
+                    {news.market_sentiment && (
+                      <span
+                        className={`px-2 py-0.5 text-xs font-semibold rounded-full capitalize ${
+                          news.market_sentiment === 'bullish'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : news.market_sentiment === 'bearish'
+                              ? 'bg-red-500/20 text-red-300 border border-red-500/30'
+                              : 'bg-gray-500/20 text-gray-300 border border-gray-500/30'
+                        }`}
+                      >
+                        {news.market_sentiment}
+                      </span>
+                    )}
+                    {news.tickers?.slice(0, 3).map((ticker) => (
+                      <span
+                        key={ticker}
+                        className="px-2 py-0.5 text-xs font-mono bg-purple-500/15 text-purple-300 border border-purple-400/30 rounded"
+                      >
+                        ${ticker}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-3">
@@ -558,22 +637,37 @@ function formatTimeAgo(timestamp: string): string {
 }
 
 function mapSavedItemsToNews(items: any[]): NewsItem[] {
-  return items.map(item => ({
-    id: item.id || `item-${Date.now()}-${Math.random()}`,
-    title: typeof item.title === 'string' ? item.title : 'Untitled',
-    description: typeof item.description === 'string' ? item.description :
-      (typeof item.description === 'object' && (item.description as any)?.text) ? (item.description as any).text :
-        'No description available',
-    url: String(item.url || item.id || ''),
-    source: typeof item.source === 'string' ? item.source : extractSourceFromUrl(String(item.id || '')),
-    category: typeof item.category === 'string' ? item.category : 'general',
-    imageUrl: item.imageUrl,
-    publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt : 'Recently',
-    readTime: typeof item.readTime === 'string' ? item.readTime : undefined,
-    isScraped: true,
-    origin: 'scraped_db',
-    relatedVideos: item.relatedVideos
-  }))
+  return items.map(item => {
+    const rawOrigin = item.origin
+    const isUserScraped =
+      typeof item.id === 'string' &&
+      !item.id.startsWith('rss_') &&
+      rawOrigin !== 'rss_feed' &&
+      rawOrigin !== 'market_api'
+    const rawTs = typeof item.publishedAt === 'string' ? item.publishedAt : ''
+    const formattedTs =
+      rawTs && !Number.isNaN(Date.parse(rawTs))
+        ? formatTimeAgo(rawTs)
+        : rawTs || 'Recently'
+    return {
+      id: item.id || `item-${Date.now()}-${Math.random()}`,
+      title: typeof item.title === 'string' ? item.title : 'Untitled',
+      description: typeof item.description === 'string' ? item.description :
+        (typeof item.description === 'object' && (item.description as any)?.text) ? (item.description as any).text :
+          'No description available',
+      url: String(item.url || item.id || ''),
+      source: typeof item.source === 'string' ? item.source : extractSourceFromUrl(String(item.id || '')),
+      category: typeof item.category === 'string' ? item.category : 'general',
+      imageUrl: item.imageUrl,
+      publishedAt: formattedTs,
+      readTime: typeof item.readTime === 'string' ? item.readTime : undefined,
+      isScraped: isUserScraped,
+      origin: rawOrigin || (isUserScraped ? 'scraped_db' : 'rss_feed'),
+      tickers: Array.isArray(item.tickers) ? item.tickers : undefined,
+      market_sentiment: typeof item.market_sentiment === 'string' ? item.market_sentiment : undefined,
+      relatedVideos: item.relatedVideos
+    }
+  })
 }
 
 function mergeByUrl(items: NewsItem[]): NewsItem[] {

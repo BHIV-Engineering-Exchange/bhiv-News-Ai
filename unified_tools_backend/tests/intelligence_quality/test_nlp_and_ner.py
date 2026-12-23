@@ -90,7 +90,7 @@ def test_entity_extractor_preserves_genuine_textual_date_and_rejects_metadata_la
         "publication_date": "December 15, 2026",
     })
     assert out["metadata"]["publication_date"] == "December 15, 2026"
-    if "ner" in nis.extractor.nlp.pipe_names:
+    if "ner" in getattr(nis.extractor.nlp, "pipe_names", ()):
         assert "December 12, 2026" in out["validated_entities"]["dates"], (
             f"Genuine content date missing: {out['validated_entities']['dates']}"
         )
@@ -101,7 +101,7 @@ def test_entity_extractor_preserves_genuine_textual_date_and_rejects_metadata_la
 
 def test_ner_evaluation_metrics_on_public_news(cases_by_subset):
     nis = NewsIntelligenceService()
-    if "ner" not in nis.extractor.nlp.pipe_names:
+    if "ner" not in getattr(nis.extractor.nlp, "pipe_names", ()):
         pytest.skip("spaCy trained NER model (e.g. en_core_web_sm) not installed in this environment")
 
     loc_pairs, org_pairs, date_pairs = [], [], []

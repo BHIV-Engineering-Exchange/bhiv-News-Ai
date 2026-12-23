@@ -217,9 +217,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_feed_refresh_task: Optional[asyncio.Task] = None
+
+
+async def _background_feed_refresh_loop():
+    """Periodically refresh Samachar RSS & market news feeds in the background."""
+    from database import get_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
+
+    interval = SamacharNewsFeedService._cache_ttl_seconds()
+    while True:
+        try:
+            db = get_db() if is_db_ready() else None
+            await SamacharNewsFeedService.refresh_feeds(db=db)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"⚠ Background feed refresh warning (non-blocking): {exc}", file=sys.stderr)
+        await asyncio.sleep(interval)
+
+
 async def startup_db():
-    """Initialize MongoDB connection at app startup"""
+    """Initialize database connection and start background feed refresh at app startup."""
+    global _feed_refresh_task
     from database import init_db, is_db_ready
+    from news_feed.rss_service import SamacharNewsFeedService
     try:
         init_db()
         if is_db_ready():
@@ -230,9 +252,21 @@ async def startup_db():
         print(f"⚠ Database initialization warning (non-blocking): {e}", file=sys.stderr)
         # App continues to run - API can handle gracefully
 
+    if not SamacharNewsFeedService._live_rss_disabled():
+        if _feed_refresh_task is None or _feed_refresh_task.done():
+            _feed_refresh_task = asyncio.create_task(_background_feed_refresh_loop())
+
 async def shutdown_db():
-    """Close MongoDB connection on app shutdown"""
+    """Stop background tasks and close database connection on app shutdown."""
+    global _feed_refresh_task
     from database import get_db as get_db_manager
+    if _feed_refresh_task is not None and not _feed_refresh_task.done():
+        _feed_refresh_task.cancel()
+        try:
+            await _feed_refresh_task
+        except asyncio.CancelledError:
+            pass
+        _feed_refresh_task = None
     try:
         db = get_db_manager()
         if db:
@@ -755,7 +789,7 @@ class ScrapingService:
             # Metadata/title already extracted cleanly after script/style/noscript stripping above
 
             # Enhanced news content extraction
-            news_data = await ScrapingService.extract_news_content(soup, url)
+            news_data = await ScrapingService.extract_news_content(soup, url, raw_html=response.text)
             
             # Add validation result to the response
             news_data["validation_result"] = validation
@@ -766,14 +800,14 @@ class ScrapingService:
             raise HTTPException(status_code=400, detail=f"Scraping failed: {str(e)}")
 
     @staticmethod
-    async def extract_news_content(soup: BeautifulSoup, url: str) -> Dict[str, Any]:
+    async def extract_news_content(soup: BeautifulSoup, url: str, raw_html: Optional[str] = None) -> Dict[str, Any]:
         """Enhanced news content extraction with structured data"""
 
         # Extract title with multiple fallbacks
         title = ScrapingService.extract_title(soup)
 
-        # Extract article content with news-specific selectors
-        article_content = ScrapingService.extract_article_content(soup)
+        # Extract article content using trafilatura first, then BeautifulSoup fallbacks
+        article_content = ScrapingService.extract_article_content(soup, raw_html=raw_html)
 
         # Extract metadata
         metadata = ScrapingService.extract_metadata(soup)
@@ -842,11 +876,30 @@ class ScrapingService:
         return "No title found"
 
     @staticmethod
-    def extract_article_content(soup: BeautifulSoup) -> str:
-        """Extract main article content using news-specific selectors with better fallbacks"""
+    def extract_article_content(soup: BeautifulSoup, raw_html: Optional[str] = None) -> str:
+        """Extract main article content using trafilatura first, then news-specific selectors."""
         print("[CONTENT] Extracting article content...")
-        
-        # Remove unwanted elements first
+
+        # 1. Primary extractor: trafilatura strips nav, ads, and captions cleanly
+        html_source = raw_html or str(soup)
+        if html_source and html_source.strip():
+            try:
+                import trafilatura
+
+                extracted = trafilatura.extract(
+                    html_source,
+                    include_comments=False,
+                    include_tables=False,
+                )
+                if extracted:
+                    cleaned = " ".join(extracted.split())
+                    if len(cleaned) >= 200:
+                        print(f"   Extracted content via trafilatura: {len(cleaned)} chars")
+                        return cleaned
+            except Exception as exc:
+                print(f"   trafilatura extraction skipped/fallback: {exc}")
+
+        # 2. Fallback: Remove unwanted elements first
         for unwanted in soup.find_all(['script', 'style', 'nav', 'header', 'aside', 'footer', 'figure', 'figcaption', 'noscript']):
             unwanted.decompose()
         
@@ -3812,66 +3865,90 @@ class VettingService:
             return "not_credible"
 
     @staticmethod
+    def _domain_matches(host: str, candidate: str) -> bool:
+        clean_host = (host or "").lower().split(":")[0].strip()
+        if clean_host.startswith("www."):
+            clean_host = clean_host[4:]
+        return clean_host == candidate or clean_host.endswith(f".{candidate}")
+
+    @staticmethod
     async def analyze_source_credibility(url: str) -> Dict[str, Any]:
-        """Analyze the credibility of the news source"""
+        """Analyze the credibility of the news source across international, UK, and Indian outlets."""
         try:
-            from urllib.parse import urlparse
-            domain = urlparse(url).netloc.lower()
+            host = urlparse(url).netloc.lower().split(":")[0].strip()
+            domain = host[4:] if host.startswith("www.") else host
 
-            # Known credible news sources (simplified list)
-            highly_credible = [
-                'reuters.com', 'apnews.com', 'bbc.com', 'npr.org',
-                'pbs.org', 'cspan.org', 'wsj.com', 'nytimes.com',
-                'washingtonpost.com', 'theguardian.com', 'economist.com'
-            ]
+            highly_credible = (
+                'reuters.com', 'apnews.com', 'ap.org', 'bbc.com', 'bbc.co.uk',
+                'npr.org', 'pbs.org', 'cspan.org', 'wsj.com', 'nytimes.com',
+                'washingtonpost.com', 'theguardian.com', 'economist.com', 'ft.com',
+                'thehindu.com', 'indianexpress.com', 'ptinews.com', 'livemint.com',
+                'business-standard.com', 'deccanherald.com',
+            )
 
-            credible = [
+            credible = (
                 'cnn.com', 'abcnews.go.com', 'cbsnews.com', 'nbcnews.com',
                 'usatoday.com', 'time.com', 'newsweek.com', 'politico.com',
-                'axios.com', 'bloomberg.com', 'fortune.com'
-            ]
+                'axios.com', 'bloomberg.com', 'fortune.com', 'techcrunch.com',
+                'hindustantimes.com', 'ndtv.com', 'timesofindia.indiatimes.com',
+                'economictimes.indiatimes.com', 'moneycontrol.com', 'news18.com',
+                'scroll.in', 'thewire.in', 'aninews.in', 'aljazeera.com', 'msnbc.com',
+            )
 
-            questionable = [
-                'dailymail.co.uk', 'nypost.com', 'foxnews.com',
-                'breitbart.com', 'huffpost.com', 'buzzfeed.com'
-            ]
+            questionable = (
+                'dailymail.co.uk', 'nypost.com', 'breitbart.com', 'infowars.com',
+            )
 
-            # Check domain against lists
-            if any(credible_domain in domain for credible_domain in highly_credible):
+            if any(VettingService._domain_matches(domain, d) for d in highly_credible):
+                msg = "Recognized high-credibility news organization"
                 return {
                     "score": 90,
                     "level": "HIGHLY_CREDIBLE",
+                    "credibility": "HIGH",
                     "domain": domain,
-                    "reasoning": "Source is from a highly credible news organization"
+                    "reasoning": msg,
+                    "notes": msg,
                 }
-            elif any(credible_domain in domain for credible_domain in credible):
+            elif any(VettingService._domain_matches(domain, d) for d in credible):
+                msg = "Recognized credible news organization"
                 return {
                     "score": 75,
                     "level": "CREDIBLE",
+                    "credibility": "MEDIUM",
                     "domain": domain,
-                    "reasoning": "Source is from a generally credible news organization"
+                    "reasoning": msg,
+                    "notes": msg,
                 }
-            elif any(questionable_domain in domain for questionable_domain in questionable):
+            elif any(VettingService._domain_matches(domain, d) for d in questionable):
+                msg = "Source has mixed or questionable credibility record"
                 return {
                     "score": 40,
                     "level": "QUESTIONABLE",
+                    "credibility": "LOW",
                     "domain": domain,
-                    "reasoning": "Source has mixed credibility record"
+                    "reasoning": msg,
+                    "notes": msg,
                 }
             else:
+                msg = "Source credibility not verified in known outlet registry"
                 return {
-                    "score": 50,
+                    "score": 55,
                     "level": "UNKNOWN",
+                    "credibility": "UNKNOWN",
                     "domain": domain,
-                    "reasoning": "Source credibility not established"
+                    "reasoning": msg,
+                    "notes": msg,
                 }
 
         except Exception as e:
+            msg = f"Error analyzing source: {str(e)}"
             return {
-                "score": 30,
+                "score": 50,
                 "level": "ERROR",
+                "credibility": "UNKNOWN",
                 "domain": "unknown",
-                "reasoning": f"Error analyzing source: {str(e)}"
+                "reasoning": msg,
+                "notes": msg,
             }
 
     @staticmethod
@@ -4046,8 +4123,93 @@ class VettingService:
         }
 
     @staticmethod
+    async def _reason_claims_with_llm(
+        content: str,
+        title: str,
+        claims: List[str],
+        verification_results: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """Use SamacharLLMClient.complete_json to compare article claims against corroborating coverage."""
+        if not SamacharLLMClient.get_configured_providers():
+            return None
+
+        evidence_items: List[Dict[str, str]] = []
+        seen_titles = set()
+        for res in verification_results:
+            for item in res.get("evidence_items") or []:
+                item_title = str(item.get("title") or "").strip()
+                if not item_title or item_title.lower() in seen_titles:
+                    continue
+                seen_titles.add(item_title.lower())
+                evidence_items.append({
+                    "title": item_title,
+                    "snippet": str(item.get("snippet") or "")[:240],
+                })
+                if len(evidence_items) >= 5:
+                    break
+            if len(evidence_items) >= 5:
+                break
+
+        if not evidence_items:
+            return None
+
+        evidence_block = "\n".join(
+            f"- {idx + 1}. {item['title']}" + (f" | {item['snippet']}" if item["snippet"] else "")
+            for idx, item in enumerate(evidence_items)
+        )
+        claims_block = "\n".join(f"- {c}" for c in claims[:3])
+        prompt = (
+            "Compare the article's title/claims against the external news search headlines & snippets below.\n"
+            "Check whether independent coverage supports, partially matches/is inconclusive on, or contradicts the claims.\n\n"
+            f"Article Title: {title}\n"
+            f"Key Claims:\n{claims_block}\n"
+            f"Article Excerpt: {content[:800]}\n\n"
+            f"External Coverage:\n{evidence_block}\n\n"
+            "Respond ONLY with valid JSON:\n"
+            "{\n"
+            '  "agreement_score": 0-100,\n'
+            '  "verdict": "CORROBORATED|MIXED|CONTRADICTED|UNVERIFIED",\n'
+            '  "reasoning": "1-2 concise sentences explaining agreement or contradiction",\n'
+            '  "contradictions": ["specific contradictory claims if any, else empty list"]\n'
+            "}"
+        )
+
+        llm_result = await SamacharLLMClient.complete_json(
+            system_prompt="You are a careful fact-checking analyst. Respond ONLY with valid JSON.",
+            user_prompt=prompt,
+            max_tokens=400,
+            temperature=0.1,
+            timeout=15.0,
+        )
+        if not isinstance(llm_result, dict) or "agreement_score" not in llm_result:
+            return None
+
+        try:
+            agreement_score = max(0.0, min(100.0, float(llm_result["agreement_score"])))
+        except (TypeError, ValueError):
+            return None
+
+        verdict = str(llm_result.get("verdict") or "MIXED").strip().upper()
+        if verdict not in {"CORROBORATED", "MIXED", "CONTRADICTED", "UNVERIFIED"}:
+            verdict = "MIXED"
+
+        contradictions = llm_result.get("contradictions")
+        if not isinstance(contradictions, list):
+            contradictions = []
+
+        return {
+            "agreement_score": round(agreement_score, 1),
+            "verdict": verdict,
+            "reasoning": str(llm_result.get("reasoning") or "").strip(),
+            "contradictions": [str(c) for c in contradictions if str(c).strip()][:5],
+            "llm_model": llm_result.get("_llm_model", "llm"),
+            "llm_provider": llm_result.get("_llm_provider", "api"),
+            "evidence_count": len(evidence_items),
+        }
+
+    @staticmethod
     async def cross_verify_claims(content: str, title: str) -> Dict[str, Any]:
-        """Cross-verify claims using Serper (when configured) or Google News RSS search."""
+        """Cross-verify claims using Serper / Google News RSS search and optional LLM claim reasoning."""
         try:
             key_phrases = VettingService.extract_key_claims(content, title)
             if not key_phrases:
@@ -4067,13 +4229,45 @@ class VettingService:
 
             if verification_results:
                 avg_score = sum(r.get("confidence", 50) for r in verification_results) / len(verification_results)
-                return {
+                verified_count = len([r for r in verification_results if r.get("confidence", 0) > 65])
+                response: Dict[str, Any] = {
                     "score": round(avg_score, 1),
                     "verification_status": "VERIFIED" if avg_score > 70 else "MIXED" if avg_score > 45 else "UNVERIFIED",
-                    "verified_claims": len([r for r in verification_results if r.get("confidence", 0) > 65]),
+                    "verified_claims": verified_count,
                     "total_claims_checked": len(verification_results),
+                    "verification_method": "search_corroboration",
                     "details": verification_results,
                 }
+
+                llm_reasoning = await VettingService._reason_claims_with_llm(
+                    content=content,
+                    title=title,
+                    claims=key_phrases,
+                    verification_results=verification_results,
+                )
+                if llm_reasoning:
+                    agreement = llm_reasoning["agreement_score"]
+                    verdict = llm_reasoning["verdict"]
+                    if verdict == "CONTRADICTED":
+                        blended = min(avg_score, agreement, 40.0)
+                        status = "CONTRADICTED"
+                    else:
+                        blended = (avg_score * 0.4) + (agreement * 0.6)
+                        if verdict == "CORROBORATED" or blended > 70:
+                            status = "VERIFIED"
+                        elif blended > 45:
+                            status = "MIXED"
+                        else:
+                            status = "UNVERIFIED"
+                    response["score"] = round(blended, 1)
+                    response["verification_status"] = status
+                    response["verification_method"] = f"llm_claim_reasoning:{llm_reasoning['llm_provider']}"
+                    response["verdict"] = verdict
+                    response["reasoning"] = llm_reasoning["reasoning"]
+                    response["contradictions"] = llm_reasoning["contradictions"]
+                    response["llm_model"] = llm_reasoning["llm_model"]
+
+                return response
             return {
                 "score": 50,
                 "verification_status": "NO_VERIFICATION",
@@ -4127,10 +4321,20 @@ class VettingService:
                     )
                     if response.status_code == 200:
                         results = response.json()
+                        organic = results.get('organic', [])[:5]
                         fact_check_sites = ['snopes.com', 'factcheck.org', 'politifact.com', 'reuters.com/fact-check']
                         verification_found = False
                         confidence = 55
-                        for result in results.get('organic', [])[:5]:
+                        evidence_items = [
+                            {
+                                "title": str(item.get("title") or "").strip(),
+                                "snippet": str(item.get("snippet") or "").strip(),
+                                "url": str(item.get("link") or "").strip(),
+                            }
+                            for item in organic
+                            if str(item.get("title") or "").strip()
+                        ]
+                        for result in organic:
                             res_url = result.get('link', '').lower()
                             res_title = result.get('title', '').lower()
                             snippet = result.get('snippet', '').lower()
@@ -4149,6 +4353,7 @@ class VettingService:
                             "verification_found": verification_found,
                             "provider": "serper",
                             "search_results_count": len(results.get('organic', [])),
+                            "evidence_items": evidence_items,
                         }
             except Exception as e:
                 print(f"Serper claim verification failed: {e}")
@@ -4175,6 +4380,15 @@ class VettingService:
                         confidence = 58
                     else:
                         confidence = 45
+                    evidence_items = [
+                        {
+                            "title": str(item.get("title") or "").strip(),
+                            "snippet": str(item.get("description") or "").strip(),
+                            "url": str(item.get("link") or "").strip(),
+                        }
+                        for item in matches[:5]
+                        if str(item.get("title") or "").strip()
+                    ]
                     return {
                         "claim": claim,
                         "confidence": confidence,
@@ -4182,6 +4396,7 @@ class VettingService:
                         "provider": "google_news_rss",
                         "corroborating_sources": sorted(distinct_sources)[:5],
                         "search_results_count": count,
+                        "evidence_items": evidence_items,
                     }
         except Exception as e:
             print(f"RSS claim verification failed: {e}")
@@ -4358,30 +4573,46 @@ class VettingService:
 
     @staticmethod
     async def detect_bias_and_sentiment(content: str) -> Dict[str, Any]:
-        """Detect bias and sentiment in news content"""
+        """Detect bias and sentiment in news content using word-boundary cue matching."""
         try:
-            # Simple rule-based bias detection
             bias_indicators = {
-                "left_bias": ["progressive", "liberal", "democratic", "social justice", "climate change"],
+                "left_bias": ["progressive", "liberal", "democratic", "social justice"],
                 "right_bias": ["conservative", "traditional", "republican", "free market", "law and order"],
                 "emotional": ["outrageous", "shocking", "devastating", "incredible", "unbelievable"],
-                "neutral": ["according to", "reported", "stated", "data shows", "research indicates"]
+                "neutral": ["according to", "reported", "stated", "data shows", "research indicates"],
             }
+            positive_words = ["good", "great", "positive", "benefit", "growth", "gain", "rise", "improve", "success"]
+            negative_words = ["bad", "poor", "negative", "loss", "drop", "decline", "crisis", "fear", "risk", "fail"]
 
-            content_lower = content.lower()
-            scores = {}
+            content_lower = (content or "").lower()
 
-            for bias_type, words in bias_indicators.items():
-                count = sum(1 for word in words if word in content_lower)
-                scores[bias_type] = count
+            def _count_terms(terms):
+                return sum(
+                    1
+                    for term in terms
+                    if re.search(rf"\b{re.escape(term)}\b", content_lower) is not None
+                )
 
-            # Calculate bias score (lower is better)
-            total_bias = scores.get("left_bias", 0) + scores.get("right_bias", 0) + scores.get("emotional", 0)
-            neutral_indicators = scores.get("neutral", 0)
+            scores = {bias_type: _count_terms(words) for bias_type, words in bias_indicators.items()}
+            pos_hits = _count_terms(positive_words)
+            neg_hits = _count_terms(negative_words)
+
+            if pos_hits > neg_hits:
+                sentiment = "positive"
+            elif neg_hits > pos_hits:
+                sentiment = "negative"
+            else:
+                sentiment = "neutral"
+
+            total_bias = scores["left_bias"] + scores["right_bias"] + scores["emotional"]
+            neutral_indicators = scores["neutral"]
 
             if neutral_indicators > total_bias:
-                bias_score = 80  # Low bias (good)
+                bias_score = 85
                 bias_level = "LOW"
+            elif total_bias == 0:
+                bias_score = 80
+                bias_level = "NEUTRAL"
             elif total_bias <= 2:
                 bias_score = 70
                 bias_level = "MODERATE"
@@ -4396,60 +4627,15 @@ class VettingService:
                 "score": bias_score,
                 "bias_level": bias_level,
                 "bias_indicators": scores,
-                "sentiment": "neutral" if neutral_indicators > total_bias else "biased"
+                "sentiment": sentiment,
             }
 
         except Exception as e:
             return {
                 "score": 50,
                 "bias_level": "UNKNOWN",
-                "error": str(e)
-            }
-
-    @staticmethod
-    async def analyze_source_credibility(url: str) -> Dict[str, Any]:
-        """Analyze the credibility of the news source"""
-        try:
-            domain = urlparse(url).netloc.lower()
-
-            # Known credible news sources (simplified list)
-            high_credibility_sources = {
-                'reuters.com', 'ap.org', 'bbc.com', 'npr.org', 'pbs.org',
-                'cnn.com', 'nytimes.com', 'washingtonpost.com', 'wsj.com',
-                'theguardian.com', 'abcnews.go.com', 'cbsnews.com'
-            }
-
-            medium_credibility_sources = {
-                'foxnews.com', 'msnbc.com', 'usatoday.com', 'time.com',
-                'newsweek.com', 'politico.com', 'huffpost.com'
-            }
-
-            # Check domain credibility
-            if any(trusted in domain for trusted in high_credibility_sources):
-                score = 90
-                credibility = "HIGH"
-                notes = "Recognized high-credibility news source"
-            elif any(medium in domain for medium in medium_credibility_sources):
-                score = 70
-                credibility = "MEDIUM"
-                notes = "Recognized medium-credibility news source"
-            else:
-                score = 55
-                credibility = "UNKNOWN"
-                notes = "Source credibility not verified"
-
-            return {
-                "score": score,
-                "credibility": credibility,
-                "domain": domain,
-                "notes": notes
-            }
-
-        except Exception as e:
-            return {
-                "score": 50,
-                "credibility": "UNKNOWN",
-                "error": str(e)
+                "sentiment": "neutral",
+                "error": str(e),
             }
 
     @staticmethod
@@ -4501,233 +4687,6 @@ class VettingService:
             return VettingService.enhanced_rule_based_analysis(content, title)
 
     @staticmethod
-    def enhanced_rule_based_analysis(content: str, title: str) -> Dict[str, Any]:
-        """Enhanced rule-based analysis with proper scoring that returns non-zero values"""
-        print(f"🔍 Starting enhanced rule-based analysis for content: {len(content)} chars")
-        
-        # Initialize scores with better defaults
-        factual_score = 70  # Start higher for neutral content
-        bias_score = 75     # Start with assumption of low bias
-        quality_score = 65  # Start decent
-        attribution_score = 60  # Start moderate
-        timeliness_score = 70   # Start decent
-
-        red_flags = []
-        positive_indicators = []
-
-        if not content or len(content.strip()) < 10:
-            print("[WARN] Content too short or empty")
-            return {
-                "factual_score": 30,
-                "bias_score": 50,
-                "quality_score": 30,
-                "attribution_score": 30,
-                "timeliness_score": 50,
-                "authenticity_rating": "QUESTIONABLE",
-                "overall_assessment": "Content too short for proper analysis",
-                "red_flags": ["Content too short"],
-                "positive_indicators": [],
-                "analysis_method": "enhanced_rule_based"
-            }
-
-        content_lower = content.lower()
-        content_length = len(content)
-        word_count = len(content.split())
-        sentence_count = len([s for s in content.split('.') if s.strip()])
-
-        print(f"[DEBUG] Content stats: {word_count} words, {sentence_count} sentences")
-
-        # 1. FACTUAL ACCURACY INDICATORS
-        factual_phrases = [
-            'according to', 'reported by', 'confirmed by', 'verified by', 'sources say',
-            'officials said', 'data shows', 'research indicates', 'study found',
-            'experts say', 'spokesperson said', 'announced', 'disclosed'
-        ]
-        factual_count = sum(1 for phrase in factual_phrases if phrase in content_lower)
-        
-        if factual_count >= 3:
-            factual_score += 20
-            positive_indicators.append(f"Strong source attribution ({factual_count} instances)")
-        elif factual_count >= 1:
-            factual_score += 10
-            positive_indicators.append("Contains source attribution")
-
-        print(f"   Factual phrases found: {factual_count}")
-
-        # Check for specific evidence
-        evidence_indicators = ['evidence', 'documents', 'records', 'video', 'photos', 'witnesses']
-        evidence_count = sum(1 for word in evidence_indicators if word in content_lower)
-        if evidence_count >= 2:
-            factual_score += 15
-            positive_indicators.append("Contains evidence references")
-
-        # 2. BIAS DETECTION (higher score = less bias)
-        emotional_words = [
-            'outrageous', 'shocking', 'unbelievable', 'devastating', 'incredible',
-            'amazing', 'terrible', 'horrible', 'disgusting', 'fantastic',
-            'slam', 'blast', 'destroy', 'demolish', 'obliterate'
-        ]
-        emotional_count = sum(1 for word in emotional_words if word in content_lower)
-        
-        if emotional_count > 5:
-            bias_score -= 25
-            red_flags.append(f"High emotional language usage ({emotional_count} instances)")
-        elif emotional_count > 2:
-            bias_score -= 10
-            red_flags.append("Moderate emotional language")
-
-        print(f"   Emotional words found: {emotional_count}")
-
-        # 3. JOURNALISTIC QUALITY
-        if word_count > 500:
-            quality_score += 15
-            positive_indicators.append("Comprehensive content length")
-        elif word_count > 200:
-            quality_score += 8
-            positive_indicators.append("Adequate content length")
-        elif word_count < 50:
-            quality_score -= 15
-            red_flags.append("Very short content")
-
-        print(f"   Quality adjustments based on length: {word_count} words")
-
-        # 4. SOURCE ATTRIBUTION
-        quote_count = content.count('"') // 2  # Pairs of quotes
-        if quote_count >= 3:
-            attribution_score += 20
-            positive_indicators.append(f"Multiple direct quotes ({quote_count})")
-        elif quote_count >= 1:
-            attribution_score += 10
-            positive_indicators.append("Contains direct quotes")
-
-        # Normalize scores
-        factual_score = max(0, min(100, factual_score))
-        bias_score = max(0, min(100, bias_score))
-        quality_score = max(0, min(100, quality_score))
-        attribution_score = max(0, min(100, attribution_score))
-        timeliness_score = max(0, min(100, timeliness_score))
-
-        print(f"[DEBUG] Final scores: Factual={factual_score}, Bias={bias_score}, Quality={quality_score}, Attribution={attribution_score}")
-
-        # Overall authenticity rating
-        overall_score = (factual_score * 0.3 + bias_score * 0.25 + quality_score * 0.25 + attribution_score * 0.2)
-
-        if overall_score >= 80:
-            authenticity_rating = "AUTHENTIC"
-        elif overall_score >= 60:
-            authenticity_rating = "QUESTIONABLE"
-        elif overall_score >= 40:
-            authenticity_rating = "SUSPICIOUS"
-        else:
-            authenticity_rating = "FAKE"
-
-        assessment = f"Content analyzed using enhanced rule-based system. Overall score: {overall_score:.1f}/100"
-
-        result = {
-            "factual_score": factual_score,
-            "bias_score": bias_score,
-            "quality_score": quality_score,
-            "attribution_score": attribution_score,
-            "timeliness_score": timeliness_score,
-            "authenticity_rating": authenticity_rating,
-            "overall_assessment": assessment,
-            "red_flags": red_flags,
-            "positive_indicators": positive_indicators,
-            "analysis_method": "enhanced_rule_based",
-            "content_stats": {
-                "word_count": word_count,
-                "sentence_count": sentence_count,
-                "quote_count": quote_count,
-                "factual_phrases": factual_count,
-                "evidence_indicators": evidence_count
-            }
-        }
-
-        print(f"[INFO] Analysis complete: {authenticity_rating} ({overall_score:.1f}/100)")
-        return result
-        if re.search(r'\b(19|20)\d{2}\b', content):  # Years
-            factual_score += 10
-            timeliness_score += 10
-            positive_indicators.append("Contains specific dates")
-        
-        if re.search(r'\b\d+%\b|\b\d+,\d+\b|\$\d+', content):  # Statistics, numbers
-            factual_score += 10
-            positive_indicators.append("Contains specific statistics/figures")
-        
-        # Enhanced bias detection
-        sensational_words = ['shocking', 'unbelievable', 'devastating', 'explosive', 'outrageous', 'incredible']
-        if any(word in content_lower for word in sensational_words):
-            bias_score -= 20
-            quality_score -= 15
-            red_flags.append("Contains sensationalist language")
-        
-        # Check for excessive punctuation
-        if content.count('!') > 3:
-            bias_score -= 10
-            red_flags.append("Excessive exclamation marks")
-        
-        if content.count('?') > 5:
-            bias_score -= 5
-            red_flags.append("Excessive rhetorical questions")
-        
-        # Check for ALL CAPS (indicating shouting/sensationalism)
-        caps_words = re.findall(r'\b[A-Z]{3,}\b', content)
-        if len(caps_words) > 3:
-            bias_score -= 15
-            red_flags.append("Excessive use of capitalization")
-        
-        # Quality indicators
-        if len(content) > 500:
-            quality_score += 10
-            positive_indicators.append("Adequate content length")
-        
-        if len(content.split('.')) > 10:  # Multiple sentences
-            quality_score += 5
-            positive_indicators.append("Well-structured content")
-        
-        # Check for author information
-        if any(phrase in content_lower for phrase in ['by ', 'author:', 'written by', 'reporter:']):
-            attribution_score += 15
-            positive_indicators.append("Author attribution present")
-        
-        # Timeliness checks
-        time_indicators = ['today', 'yesterday', 'this week', 'recently', 'breaking', 'latest']
-        if any(word in content_lower for word in time_indicators):
-            timeliness_score += 10
-            positive_indicators.append("Contains recent time indicators")
-        
-        # Red flags for fake news
-        fake_indicators = ['experts say', 'they don\'t want you to know', 'big pharma', 'mainstream media won\'t tell you']
-        if any(phrase in content_lower for phrase in fake_indicators):
-            factual_score -= 25
-            red_flags.append("Contains conspiracy-style language")
-        
-        # Determine authenticity rating
-        avg_score = (factual_score + bias_score + quality_score + attribution_score) / 4
-        
-        if avg_score >= 80:
-            authenticity_rating = "AUTHENTIC"
-        elif avg_score >= 60:
-            authenticity_rating = "QUESTIONABLE"
-        elif avg_score >= 40:
-            authenticity_rating = "SUSPICIOUS"
-        else:
-            authenticity_rating = "FAKE"
-        
-        return {
-            "factual_score": min(100, max(0, factual_score)),
-            "bias_score": min(100, max(0, bias_score)),
-            "quality_score": min(100, max(0, quality_score)),
-            "timeliness_score": min(100, max(0, timeliness_score)),
-            "attribution_score": min(100, max(0, attribution_score)),
-            "overall_assessment": f"Enhanced rule-based analysis completed. Average score: {avg_score:.1f}",
-            "red_flags": red_flags,
-            "positive_indicators": positive_indicators,
-            "authenticity_rating": authenticity_rating,
-            "analysis_method": "enhanced_rule_based"
-        }
-
-    @staticmethod
     async def enhanced_cross_verify_claims(content: str, title: str = "") -> Dict[str, Any]:
         """Simplified cross-verification with fallback"""
         try:
@@ -4775,50 +4734,6 @@ class VettingService:
                 "verification_level": "ERROR",
                 "error": str(e)
             }
-    @staticmethod
-    async def detect_bias_and_sentiment(content: str) -> Dict[str, Any]:
-        """Detect bias and analyze sentiment in news content"""
-        try:
-            # Simplified bias detection using keyword analysis
-            bias_indicators = {
-                "left_bias": ["progressive", "liberal", "social justice", "inequality"],
-                "right_bias": ["conservative", "traditional", "law and order", "free market"],
-                "sensationalist": ["shocking", "unbelievable", "devastating", "explosive"],
-                "objective": ["according to", "data shows", "research indicates", "officials state"]
-            }
-
-            content_lower = content.lower()
-            bias_scores = {}
-
-            for bias_type, keywords in bias_indicators.items():
-                score = sum(1 for keyword in keywords if keyword in content_lower)
-                bias_scores[bias_type] = score
-
-            # Determine overall bias
-            max_bias = max(bias_scores.values())
-            if max_bias == 0:
-                bias_level = "NEUTRAL"
-                bias_score = 80
-            elif bias_scores["objective"] >= max_bias:
-                bias_level = "OBJECTIVE"
-                bias_score = 90
-            elif bias_scores["sensationalist"] == max_bias:
-                bias_level = "SENSATIONALIST"
-                bias_score = 30
-            else:
-                bias_level = "MODERATE_BIAS"
-                bias_score = 60
-
-            return {
-                "score": bias_score,
-                "bias_level": bias_level,
-                "bias_indicators": bias_scores,
-                "sentiment": "neutral"  # Simplified - could be enhanced with sentiment analysis
-            }
-
-        except Exception as e:
-            return {"score": 50, "error": str(e)}
-
     @staticmethod
     async def validate_with_serper(content: str) -> Dict[str, Any]:
         if not SERPER_API_KEY:
@@ -7855,6 +7770,7 @@ async def get_samachar_news_feed(
     search: str = "",
     limit: int = 60,
     refresh: bool = False,
+    sort_by: str = "latest",
 ):
     """Samachar's native RSS + persisted news feed endpoint."""
     from database import get_db, is_db_ready
@@ -7867,6 +7783,7 @@ async def get_samachar_news_feed(
         search=search,
         limit=limit,
         force_refresh=refresh,
+        sort_by=sort_by,
     )
 
 
