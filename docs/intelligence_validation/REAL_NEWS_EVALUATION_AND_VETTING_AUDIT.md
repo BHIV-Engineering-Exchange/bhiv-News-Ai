@@ -97,11 +97,11 @@
 | Area | Before | After |
 | --- | --- | --- |
 | Duplicate audited methods (`VettingService`) | `2` `analyze_source_credibility`, `2` `detect_bias_and_sentiment` | **`1` each** (dead shadowed definitions removed; enforced by AST test) |
-| Real-news source credibility (`n=30`) | `{'UNKNOWN': 27, 'HIGH': 3}`, mean **`58.5`** | **`{'HIGH': 27, 'MEDIUM': 3}`, mean `88.0`** (`bbc.co.uk`, `thehindu.com`, `indianexpress.com`, `techcrunch.com`, scheme-less URLs, suffix-safe matching) |
-| `detect_bias_and_sentiment` (`n=30`) | `sentiments: {'neutral': 30}` (hardcoded) + substring matching | **`sentiments: {'neutral': 17, 'positive': 5, 'negative': 8}`** + word-boundary regex + `INSUFFICIENT_TEXT` empty guard |
-| Offline `cross_verify_claims` | `status="MIXED"`, `score=50.0` | **`status="UNAVAILABLE"`**, `score=50`, `verified_claims=0` |
+| Real-news source credibility (`n=30`) | `{'UNKNOWN': 27, 'HIGH': 3}`, mean **`58.5`** | **`{'HIGH': 27, 'MEDIUM': 3}`, mean `88.5`** (post-merge w/ `608b6fc`: `bbc.co.uk`, `thehindu.com`, `indianexpress.com`, `techcrunch.com`=`75`, scheme-less URLs, `_domain_matches` suffix safety) |
+| `detect_bias_and_sentiment` (`n=30`) | `sentiments: {'neutral': 30}` (hardcoded) + substring matching | **`sentiments: {'neutral': 17, 'positive': 5, 'negative': 8}`**, bias `{'NEUTRAL': 19, 'LOW': 10, 'MODERATE': 1}` + word-boundary regex + `INSUFFICIENT_TEXT` empty guard |
+| Offline `cross_verify_claims` | `status="MIXED"`, `score=50.0` | **`status="UNAVAILABLE"`**, `score=50`, `verified_claims=0` (preserves upstream `_reason_claims_with_llm` when providers respond) |
 | `assess_news_quality` quote count | Triple-counted ASCII `"` | Counts `"`, `\u201c`, `\u201d` once each (mean `82.57 → 84.07` due to curly-quoted articles) |
-| `analyze_news_authenticity` mean score | `71.02` | `78.37` (reflects calibrated source scores; `PYTEST_CURRENT_TEST` skip behavior documented) |
+| `analyze_news_authenticity` mean score | `71.02` | `78.25` (post-merge; `PYTEST_CURRENT_TEST` skip behavior documented) |
 
 ### Remaining Vetting Calibration & Heuristic Limitations
 - Domain allowlists remain static tiers (`90`/`70`/`55`) and require periodic editorial governance.

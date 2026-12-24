@@ -126,3 +126,111 @@ def test_news_feed_endpoints_persist_and_exclude_sankalp(monkeypatch, tmp_path):
         assert "sankalp_snapshot_generated_at" not in body
         assert all(item.get("origin") != "sankalp_export" for item in body["items"])
         assert any(item.get("origin") == "rss_feed" for item in body["items"])
+
+
+def test_finnhub_and_marketaux_fetchers_normalize_tickers_and_respect_cooldown(monkeypatch):
+    import asyncio
+
+    SamacharNewsFeedService.reset_cache()
+    monkeypatch.setenv("FINNHUB_API_KEY", "test_finnhub_key_123")
+    monkeypatch.setenv("MARKETAUX_API_KEY", "test_marketaux_key_123")
+    monkeypatch.setenv("SAMACHAR_MARKETAUX_MIN_INTERVAL_SECONDS", "1200")
+
+    calls = []
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        async def get(self, url, **kwargs):
+            calls.append(url)
+            if "finnhub.io" in url:
+                return _FakeResp([
+                    {
+                        "category": "business",
+                        "datetime": 1798028487,
+                        "headline": "Chipmakers rally on AI demand",
+                        "image": "https://cdn.example.com/fh.jpg",
+                        "related": "NVDA,AMD",
+                        "source": "MarketWatch",
+                        "summary": "Semiconductor shares gained sharply.",
+                        "url": "https://finnhub.example.com/1",
+                    }
+                ])
+            return _FakeResp({
+                "data": [
+                    {
+                        "title": "Indian banks post strong credit growth",
+                        "description": "Quarterly loan growth beat estimates.",
+                        "url": "https://marketaux.example.com/1",
+                        "image_url": "https://cdn.example.com/mx.jpg",
+                        "published_at": "2026-12-23T12:00:00.000000Z",
+                        "source": "mint.in",
+                        "entities": [{"symbol": "HDFCBANK.NS", "sentiment_score": 0.42}],
+                    }
+                ]
+            })
+
+    async def _run():
+        client = _FakeClient()
+        _, fh_items, fh_err = await SamacharNewsFeedService._fetch_finnhub_news(client, limit=5)
+        _, mx_first, mx_err1 = await SamacharNewsFeedService._fetch_marketaux_news(client, limit=3)
+        _, mx_second, mx_err2 = await SamacharNewsFeedService._fetch_marketaux_news(client, limit=3)
+        return fh_items, fh_err, mx_first, mx_err1, mx_second, mx_err2
+
+    fh_items, fh_err, mx_first, mx_err1, mx_second, mx_err2 = asyncio.run(_run())
+    assert fh_err is None and len(fh_items) == 1
+    assert fh_items[0]["category"] == "markets"
+    assert fh_items[0]["tickers"] == ["NVDA", "AMD"]
+    assert mx_err1 is None and mx_err2 is None and len(mx_first) == 1
+    assert mx_first[0]["tickers"] == ["HDFCBANK.NS"]
+    assert mx_first[0]["market_sentiment"] == "bullish"
+    assert mx_second == mx_first
+    # Marketaux should only have hit HTTP once because of cooldown
+    assert sum(1 for u in calls if "marketaux.com" in u) == 1
+    SamacharNewsFeedService.reset_cache()
+
+
+def test_trending_annotation_clusters_multi_source_stories():
+    from news_feed.rss_service import _annotate_trending
+
+    items = [
+        {
+            "id": "1",
+            "title": "RBI holds benchmark repo rate steady amid inflation moderation",
+            "source": "Economic Times Markets",
+            "publishedAt": "2026-12-23T11:30:00+00:00",
+            "timestamp": "2026-12-23T11:30:00+00:00",
+            "tickers": ["RBI"],
+        },
+        {
+            "id": "2",
+            "title": "Central bank RBI keeps repo rate unchanged as inflation cools",
+            "source": "LiveMint Markets",
+            "publishedAt": "2026-12-23T11:15:00+00:00",
+            "timestamp": "2026-12-23T11:15:00+00:00",
+            "tickers": ["RBI"],
+        },
+        {
+            "id": "3",
+            "title": "Unique science discovery about deep ocean corals",
+            "source": "BBC Science",
+            "publishedAt": "2026-12-23T11:50:00+00:00",
+            "timestamp": "2026-12-23T11:50:00+00:00",
+        },
+    ]
+    annotated = _annotate_trending(items)
+    by_id = {x["id"]: x for x in annotated}
+    assert by_id["1"]["is_trending"] is True
+    assert by_id["1"]["trend_sources"] == 2
+    assert by_id["2"]["is_trending"] is True
+    assert by_id["3"]["is_trending"] is False
+    assert by_id["3"]["trend_sources"] == 1
+    assert by_id["1"]["trend_score"] > by_id["3"]["trend_score"]

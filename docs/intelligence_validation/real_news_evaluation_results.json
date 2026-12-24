@@ -454,9 +454,9 @@
   },
   "vetting": {
     "source_credibility_distribution": {
-      "min": 70,
+      "min": 75,
       "max": 90,
-      "mean": 88,
+      "mean": 88.5,
       "median": 90.0,
       "labels": {
         "HIGH": 27,
@@ -482,7 +482,7 @@
           "expected_tier": "HIGH"
         },
         "techcrunch.com": {
-          "score": 70,
+          "score": 75,
           "label": "MEDIUM",
           "key_used": "credibility",
           "expected_tier": "MEDIUM"
@@ -504,17 +504,18 @@
         },
         "MEDIUM": {
           "count": 3,
-          "mean_score": 70,
+          "mean_score": 75,
           "unique_scores": [
-            70
+            75
           ]
         }
       }
     },
     "bias_and_sentiment": {
       "bias_levels": {
-        "NEUTRAL": 21,
-        "OBJECTIVE": 9
+        "NEUTRAL": 19,
+        "LOW": 10,
+        "MODERATE": 1
       },
       "sentiments": {
         "neutral": 17,
@@ -529,9 +530,9 @@
       "median": 83.5
     },
     "authenticity_score_distribution": {
-      "min": 71.5,
-      "max": 84.8,
-      "mean": 78.37,
+      "min": 72.8,
+      "max": 84.1,
+      "mean": 78.25,
       "median": 77.1
     },
     "offline_cross_verify_claims": {
@@ -539,6 +540,7 @@
       "verification_status": "UNAVAILABLE",
       "verified_claims": 0,
       "total_claims_checked": 2,
+      "verification_method": "unavailable",
       "details": [
         {
           "claim": "RBI announces liquidity update",
@@ -644,11 +646,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "positive",
       "vetting_quality_score": 75.0,
-      "vetting_authenticity_score": 81.2,
+      "vetting_authenticity_score": 80.5,
       "entity_counts": {
         "organizations": 10,
         "locations": 2,
@@ -668,11 +670,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "negative",
       "vetting_quality_score": 80.0,
-      "vetting_authenticity_score": 81.2,
+      "vetting_authenticity_score": 80.5,
       "entity_counts": {
         "organizations": 2,
         "locations": 2,
@@ -740,11 +742,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "NEUTRAL",
-      "vetting_bias_score": 80,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "neutral",
       "vetting_quality_score": 80.0,
-      "vetting_authenticity_score": 76.5,
+      "vetting_authenticity_score": 77.2,
       "entity_counts": {
         "organizations": 2,
         "locations": 1,
@@ -764,11 +766,11 @@
       "sankalp_tone": "joyful",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "MODERATE",
+      "vetting_bias_score": 70,
       "vetting_bias_sentiment": "positive",
       "vetting_quality_score": 75.0,
-      "vetting_authenticity_score": 80.0,
+      "vetting_authenticity_score": 77.0,
       "entity_counts": {
         "organizations": 10,
         "locations": 4,
@@ -836,11 +838,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "neutral",
       "vetting_quality_score": 95.0,
-      "vetting_authenticity_score": 80.0,
+      "vetting_authenticity_score": 79.2,
       "entity_counts": {
         "organizations": 5,
         "locations": 0,
@@ -884,11 +886,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "negative",
       "vetting_quality_score": 82.0,
-      "vetting_authenticity_score": 81.2,
+      "vetting_authenticity_score": 80.5,
       "entity_counts": {
         "organizations": 1,
         "locations": 4,
@@ -932,11 +934,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "neutral",
       "vetting_quality_score": 100,
-      "vetting_authenticity_score": 84.8,
+      "vetting_authenticity_score": 84.1,
       "entity_counts": {
         "organizations": 6,
         "locations": 5,
@@ -1028,11 +1030,11 @@
       "sankalp_tone": "calm",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "NEUTRAL",
-      "vetting_bias_score": 80,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "negative",
       "vetting_quality_score": 100,
-      "vetting_authenticity_score": 78.9,
+      "vetting_authenticity_score": 79.7,
       "entity_counts": {
         "organizations": 3,
         "locations": 2,
@@ -1076,11 +1078,11 @@
       "sankalp_tone": "urgent",
       "vetting_source_score": 90,
       "vetting_source_label": "HIGH",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "negative",
       "vetting_quality_score": 95.0,
-      "vetting_authenticity_score": 83.6,
+      "vetting_authenticity_score": 82.8,
       "entity_counts": {
         "organizations": 3,
         "locations": 8,
@@ -1146,13 +1148,13 @@
       "gt_polarity": "neutral",
       "sankalp_polarity": "neutral",
       "sankalp_tone": "urgent",
-      "vetting_source_score": 70,
+      "vetting_source_score": 75,
       "vetting_source_label": "MEDIUM",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "positive",
       "vetting_quality_score": 92.0,
-      "vetting_authenticity_score": 75.0,
+      "vetting_authenticity_score": 75.5,
       "entity_counts": {
         "organizations": 0,
         "locations": 1,
@@ -1170,13 +1172,13 @@
       "gt_polarity": "neutral",
       "sankalp_polarity": "neutral",
       "sankalp_tone": "calm",
-      "vetting_source_score": 70,
+      "vetting_source_score": 75,
       "vetting_source_label": "MEDIUM",
       "vetting_bias_level": "NEUTRAL",
       "vetting_bias_score": 80,
       "vetting_bias_sentiment": "neutral",
       "vetting_quality_score": 80.0,
-      "vetting_authenticity_score": 71.5,
+      "vetting_authenticity_score": 72.8,
       "entity_counts": {
         "organizations": 5,
         "locations": 5,
@@ -1194,13 +1196,13 @@
       "gt_polarity": "negative",
       "sankalp_polarity": "neutral",
       "sankalp_tone": "calm",
-      "vetting_source_score": 70,
+      "vetting_source_score": 75,
       "vetting_source_label": "MEDIUM",
-      "vetting_bias_level": "OBJECTIVE",
-      "vetting_bias_score": 90,
+      "vetting_bias_level": "LOW",
+      "vetting_bias_score": 85,
       "vetting_bias_sentiment": "neutral",
       "vetting_quality_score": 87.0,
-      "vetting_authenticity_score": 75.0,
+      "vetting_authenticity_score": 75.5,
       "entity_counts": {
         "organizations": 1,
         "locations": 0,

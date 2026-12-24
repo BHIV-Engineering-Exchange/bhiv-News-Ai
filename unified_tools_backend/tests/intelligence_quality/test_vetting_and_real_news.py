@@ -101,6 +101,10 @@ def test_vetting_service_has_no_duplicate_audited_methods_in_ast():
 
     assert method_counts.get("analyze_source_credibility") == 1, method_counts
     assert method_counts.get("detect_bias_and_sentiment") == 1, method_counts
+    assert method_counts.get("enhanced_rule_based_analysis") == 1, method_counts
+    assert method_counts.get("cross_verify_claims") == 1, method_counts
+    assert method_counts.get("_domain_matches") == 1, method_counts
+    assert method_counts.get("_reason_claims_with_llm") == 1, method_counts
 
 
 def _import_backend_main():
@@ -120,7 +124,7 @@ def _import_backend_main():
         ("https://www.thehindu.com/news/national/article.ece", 90, "HIGH"),
         ("https://indianexpress.com/article/india/story/", 90, "HIGH"),
         ("https://www.theguardian.com/world/story", 90, "HIGH"),
-        ("https://techcrunch.com/2026/12/23/story/", 70, "MEDIUM"),
+        ("https://techcrunch.com/2026/12/23/story/", 75, "MEDIUM"),
         ("https://fakereuters.com/fake", 55, "UNKNOWN"),
         ("https://reuters.com.evil.example/phish", 55, "UNKNOWN"),
         ("", 55, "UNKNOWN"),

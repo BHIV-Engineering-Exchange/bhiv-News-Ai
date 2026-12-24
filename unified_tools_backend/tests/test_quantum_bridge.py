@@ -227,6 +227,7 @@ def test_quantum_bridge_defaults_to_qsutra_url(client, monkeypatch):
 
     monkeypatch.delenv("QCG_BASE_URL", raising=False)
     monkeypatch.delenv("QCG_URL", raising=False)
+    monkeypatch.delenv("BUCKET_URL", raising=False)
     monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
 
     from runtime.quantum_bridge_client import QuantumBridgeRequest, execute_quantum_bridge
