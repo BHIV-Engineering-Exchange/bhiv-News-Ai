@@ -9,6 +9,8 @@ import io
 from unittest.mock import patch
 
 import pytest
+
+pypdf = pytest.importorskip("pypdf", reason="pypdf not installed in minimal CI environment")
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 

@@ -1,0 +1,185 @@
+{
+  "benchmark_id": "BHIV-SAM-AIML-03-REAL-NEWS-V1",
+  "collected_at": "2026-12-24T06:16:06.219769+00:00",
+  "article_count": 30,
+  "synthetic": false,
+  "publisher_distribution": {
+    "The Hindu": 7,
+    "The Indian Express": 6,
+    "BBC News": 10,
+    "BBC Sport": 1,
+    "TechCrunch": 3,
+    "The Guardian": 3
+  },
+  "category_distribution": {
+    "Politics": 5,
+    "Business": 5,
+    "Sports": 3,
+    "Environment": 3,
+    "Education": 2,
+    "World": 2,
+    "Technology": 6,
+    "Health": 3,
+    "Entertainment": 1
+  },
+  "feed_collection_log": [
+    {
+      "feed_url": "https://www.thehindu.com/news/national/feeder/default.rss",
+      "publisher": "The Hindu",
+      "status": 200,
+      "items_parsed": 5,
+      "error": null
+    },
+    {
+      "feed_url": "https://www.thehindu.com/business/feeder/default.rss",
+      "publisher": "The Hindu",
+      "status": 200,
+      "items_parsed": 4,
+      "error": null
+    },
+    {
+      "feed_url": "https://www.thehindu.com/sport/cricket/feeder/default.rss",
+      "publisher": "The Hindu",
+      "status": 200,
+      "items_parsed": 4,
+      "error": null
+    },
+    {
+      "feed_url": "https://indianexpress.com/section/india/feed/",
+      "publisher": "The Indian Express",
+      "status": 200,
+      "items_parsed": 5,
+      "error": null
+    },
+    {
+      "feed_url": "https://indianexpress.com/section/business/feed/",
+      "publisher": "The Indian Express",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://indianexpress.com/section/sports/feed/",
+      "publisher": "The Indian Express",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://indianexpress.com/section/education/feed/",
+      "publisher": "The Indian Express",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "publisher": "BBC News",
+      "status": 200,
+      "items_parsed": 5,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+      "publisher": "BBC News",
+      "status": 200,
+      "items_parsed": 4,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/health/rss.xml",
+      "publisher": "BBC News",
+      "status": 200,
+      "items_parsed": 4,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+      "publisher": "BBC News",
+      "status": 200,
+      "items_parsed": 4,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+      "publisher": "BBC News",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/sport/rss.xml",
+      "publisher": "BBC Sport",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "publisher": "BBC Business",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    },
+    {
+      "feed_url": "https://techcrunch.com/feed/",
+      "publisher": "TechCrunch",
+      "status": 200,
+      "items_parsed": 5,
+      "error": null
+    },
+    {
+      "feed_url": "https://www.theguardian.com/world/rss",
+      "publisher": "The Guardian",
+      "status": 200,
+      "items_parsed": 3,
+      "error": null
+    }
+  ],
+  "inaccessible_or_restricted_articles": [
+    {
+      "publisher": "The Indian Express",
+      "title": "Parliament Winter Session Live Updates: Nirmala Sitharaman to introduce Banking Reforms Bill, move 3 GST Bills for passage in Lok Sabha",
+      "url": "https://indianexpress.com/article/india/parliament-winter-session-live-updates-nirmala-sitharaman-banking-reforms-bill-gst-bills-lok-sabha-rajya-sabha-11018925/",
+      "status": "restricted_or_captcha"
+    }
+  ],
+  "duplicates_excluded": [
+    {
+      "idx": 32,
+      "duplicate_of": 29,
+      "url": "https://www.bbc.co.uk/news/articles/cxyvv777r1rdo?at_medium=RSS&at_campaign=rss",
+      "reason": "Same BBC SpaceX article in World & Tech RSS"
+    },
+    {
+      "idx": 50,
+      "duplicate_of": 28,
+      "url": "https://www.bbc.co.uk/news/articles/cwr55m6j35r9o?at_medium=RSS&at_campaign=rss",
+      "reason": "Same BBC US-China trade truce article in World & Business RSS"
+    }
+  ],
+  "rss_candidates_not_enriched_count": 13,
+  "collection_methodology": {
+    "method": "Publicly accessible RSS feeds + single polite GET to article HTML when HTTP 200 and non-restricted.",
+    "access_control_compliance": "Zero paywall, authentication, or CAPTCHA bypasses; restricted articles logged and excluded.",
+    "html_cleaning": "BeautifulSoup stripped script/style/nav/footer/header/aside/form; publisher login/comment chrome lines stripped with per-article count recorded.",
+    "ground_truth_policy": "Manually reviewed from article text independently of Samachar predictions; model outputs never copied into ground truth.",
+    "offline_reproducibility": "All fixtures stored locally in real_news_articles.jsonl; evaluation requires zero live network access."
+  },
+  "files": {
+    "articles": "real_news_articles.jsonl",
+    "llm_vetting_benchmark": "llm_vetting_benchmark.jsonl",
+    "manifest": "collection_manifest.json"
+  },
+  "chrome_lines_stripped_by_case": {
+    "REAL-001": 3,
+    "REAL-002": 4,
+    "REAL-003": 7,
+    "REAL-004": 3,
+    "REAL-005": 3,
+    "REAL-006": 7,
+    "REAL-007": 3,
+    "REAL-013": 1,
+    "REAL-025": 1
+  }
+}

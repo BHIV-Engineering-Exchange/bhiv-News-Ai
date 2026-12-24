@@ -3750,8 +3750,8 @@ class VettingService:
         if len(paragraphs) >= 3:
             score += 10
 
-        # Check for quotes (indicates sources)
-        quote_count = content.count('"') + content.count('"') + content.count('"')
+        # Check for quotes (indicates sources); count straight and curly double quotes once each
+        quote_count = content.count('"') + content.count('\u201c') + content.count('\u201d')
         if quote_count >= 4:  # At least 2 quotes
             score += 15
 
@@ -3811,68 +3811,8 @@ class VettingService:
         else:
             return "not_credible"
 
-    @staticmethod
-    async def analyze_source_credibility(url: str) -> Dict[str, Any]:
-        """Analyze the credibility of the news source"""
-        try:
-            from urllib.parse import urlparse
-            domain = urlparse(url).netloc.lower()
-
-            # Known credible news sources (simplified list)
-            highly_credible = [
-                'reuters.com', 'apnews.com', 'bbc.com', 'npr.org',
-                'pbs.org', 'cspan.org', 'wsj.com', 'nytimes.com',
-                'washingtonpost.com', 'theguardian.com', 'economist.com'
-            ]
-
-            credible = [
-                'cnn.com', 'abcnews.go.com', 'cbsnews.com', 'nbcnews.com',
-                'usatoday.com', 'time.com', 'newsweek.com', 'politico.com',
-                'axios.com', 'bloomberg.com', 'fortune.com'
-            ]
-
-            questionable = [
-                'dailymail.co.uk', 'nypost.com', 'foxnews.com',
-                'breitbart.com', 'huffpost.com', 'buzzfeed.com'
-            ]
-
-            # Check domain against lists
-            if any(credible_domain in domain for credible_domain in highly_credible):
-                return {
-                    "score": 90,
-                    "level": "HIGHLY_CREDIBLE",
-                    "domain": domain,
-                    "reasoning": "Source is from a highly credible news organization"
-                }
-            elif any(credible_domain in domain for credible_domain in credible):
-                return {
-                    "score": 75,
-                    "level": "CREDIBLE",
-                    "domain": domain,
-                    "reasoning": "Source is from a generally credible news organization"
-                }
-            elif any(questionable_domain in domain for questionable_domain in questionable):
-                return {
-                    "score": 40,
-                    "level": "QUESTIONABLE",
-                    "domain": domain,
-                    "reasoning": "Source has mixed credibility record"
-                }
-            else:
-                return {
-                    "score": 50,
-                    "level": "UNKNOWN",
-                    "domain": domain,
-                    "reasoning": "Source credibility not established"
-                }
-
-        except Exception as e:
-            return {
-                "score": 30,
-                "level": "ERROR",
-                "domain": "unknown",
-                "reasoning": f"Error analyzing source: {str(e)}"
-            }
+    # Note (BHIV-SAM-AIML-03): Removed shadowed duplicate analyze_source_credibility
+    # that previously sat here and was overridden at runtime by the later definition.
 
     @staticmethod
     async def analyze_content_with_ai(content: str, title: str) -> Dict[str, Any]:
@@ -4066,12 +4006,25 @@ class VettingService:
                     print(f"Verification search failed for '{phrase}': {e}")
 
             if verification_results:
-                avg_score = sum(r.get("confidence", 50) for r in verification_results) / len(verification_results)
+                available_results = [
+                    r for r in verification_results
+                    if r.get("provider") not in (None, "none")
+                ]
+                if not available_results:
+                    return {
+                        "score": 50,
+                        "verification_status": "UNAVAILABLE",
+                        "verified_claims": 0,
+                        "total_claims_checked": len(verification_results),
+                        "details": verification_results,
+                        "reasoning": "External claim-verification providers were unavailable",
+                    }
+                avg_score = sum(r.get("confidence", 50) for r in available_results) / len(available_results)
                 return {
                     "score": round(avg_score, 1),
                     "verification_status": "VERIFIED" if avg_score > 70 else "MIXED" if avg_score > 45 else "UNVERIFIED",
-                    "verified_claims": len([r for r in verification_results if r.get("confidence", 0) > 65]),
-                    "total_claims_checked": len(verification_results),
+                    "verified_claims": len([r for r in available_results if r.get("confidence", 0) > 65]),
+                    "total_claims_checked": len(available_results),
                     "details": verification_results,
                 }
             return {
@@ -4356,80 +4309,65 @@ class VettingService:
             "sensational_flags": sensational_count
         }
 
-    @staticmethod
-    async def detect_bias_and_sentiment(content: str) -> Dict[str, Any]:
-        """Detect bias and sentiment in news content"""
-        try:
-            # Simple rule-based bias detection
-            bias_indicators = {
-                "left_bias": ["progressive", "liberal", "democratic", "social justice", "climate change"],
-                "right_bias": ["conservative", "traditional", "republican", "free market", "law and order"],
-                "emotional": ["outrageous", "shocking", "devastating", "incredible", "unbelievable"],
-                "neutral": ["according to", "reported", "stated", "data shows", "research indicates"]
-            }
-
-            content_lower = content.lower()
-            scores = {}
-
-            for bias_type, words in bias_indicators.items():
-                count = sum(1 for word in words if word in content_lower)
-                scores[bias_type] = count
-
-            # Calculate bias score (lower is better)
-            total_bias = scores.get("left_bias", 0) + scores.get("right_bias", 0) + scores.get("emotional", 0)
-            neutral_indicators = scores.get("neutral", 0)
-
-            if neutral_indicators > total_bias:
-                bias_score = 80  # Low bias (good)
-                bias_level = "LOW"
-            elif total_bias <= 2:
-                bias_score = 70
-                bias_level = "MODERATE"
-            elif total_bias <= 5:
-                bias_score = 50
-                bias_level = "HIGH"
-            else:
-                bias_score = 30
-                bias_level = "VERY_HIGH"
-
-            return {
-                "score": bias_score,
-                "bias_level": bias_level,
-                "bias_indicators": scores,
-                "sentiment": "neutral" if neutral_indicators > total_bias else "biased"
-            }
-
-        except Exception as e:
-            return {
-                "score": 50,
-                "bias_level": "UNKNOWN",
-                "error": str(e)
-            }
+    # Note (BHIV-SAM-AIML-03): Removed shadowed duplicate detect_bias_and_sentiment
+    # that previously sat here and was overridden at runtime by the later definition.
 
     @staticmethod
     async def analyze_source_credibility(url: str) -> Dict[str, Any]:
-        """Analyze the credibility of the news source"""
+        """Analyze the credibility of a news source using suffix-safe domain matching."""
         try:
-            domain = urlparse(url).netloc.lower()
+            raw_url = (url or "").strip()
+            if not raw_url:
+                return {
+                    "score": 55,
+                    "credibility": "UNKNOWN",
+                    "domain": "",
+                    "notes": "No source URL provided",
+                }
 
-            # Known credible news sources (simplified list)
+            parsed_url = raw_url if "://" in raw_url else f"https://{raw_url}"
+            host = urlparse(parsed_url).netloc.lower()
+            if "@" in host:
+                host = host.rsplit("@", 1)[-1]
+            host = host.split(":", 1)[0].strip(".")
+            domain = host[4:] if host.startswith("www.") else host
+
+            if not domain:
+                return {
+                    "score": 55,
+                    "credibility": "UNKNOWN",
+                    "domain": "",
+                    "notes": "Unable to parse source domain",
+                }
+
             high_credibility_sources = {
-                'reuters.com', 'ap.org', 'bbc.com', 'npr.org', 'pbs.org',
-                'cnn.com', 'nytimes.com', 'washingtonpost.com', 'wsj.com',
-                'theguardian.com', 'abcnews.go.com', 'cbsnews.com'
+                'reuters.com', 'ap.org', 'apnews.com', 'bbc.com', 'bbc.co.uk',
+                'npr.org', 'pbs.org', 'cspan.org', 'cnn.com', 'nytimes.com',
+                'washingtonpost.com', 'wsj.com', 'theguardian.com', 'economist.com',
+                'ft.com', 'bloomberg.com', 'abcnews.go.com', 'cbsnews.com',
+                'aljazeera.com', 'dw.com',
+                # Major Indian public-interest publications
+                'thehindu.com', 'indianexpress.com', 'livemint.com',
+                'business-standard.com',
             }
 
             medium_credibility_sources = {
-                'foxnews.com', 'msnbc.com', 'usatoday.com', 'time.com',
-                'newsweek.com', 'politico.com', 'huffpost.com'
+                'foxnews.com', 'msnbc.com', 'nbcnews.com', 'usatoday.com',
+                'time.com', 'newsweek.com', 'politico.com', 'axios.com',
+                'fortune.com', 'huffpost.com',
+                # Technology & general news outlets
+                'techcrunch.com', 'theverge.com', 'arstechnica.com', 'wired.com',
+                'ndtv.com', 'hindustantimes.com', 'timesofindia.indiatimes.com',
             }
 
-            # Check domain credibility
-            if any(trusted in domain for trusted in high_credibility_sources):
+            def _matches(candidates: set[str]) -> bool:
+                return any(domain == d or domain.endswith(f".{d}") for d in candidates)
+
+            if _matches(high_credibility_sources):
                 score = 90
                 credibility = "HIGH"
                 notes = "Recognized high-credibility news source"
-            elif any(medium in domain for medium in medium_credibility_sources):
+            elif _matches(medium_credibility_sources):
                 score = 70
                 credibility = "MEDIUM"
                 notes = "Recognized medium-credibility news source"
@@ -4777,9 +4715,23 @@ class VettingService:
             }
     @staticmethod
     async def detect_bias_and_sentiment(content: str) -> Dict[str, Any]:
-        """Detect bias and analyze sentiment in news content"""
+        """Detect heuristic bias indicators and lexicon polarity with word boundaries."""
         try:
-            # Simplified bias detection using keyword analysis
+            text = (content or "").strip()
+            if not text:
+                return {
+                    "score": 50,
+                    "bias_level": "INSUFFICIENT_TEXT",
+                    "bias_indicators": {
+                        "left_bias": 0,
+                        "right_bias": 0,
+                        "sensationalist": 0,
+                        "objective": 0,
+                    },
+                    "sentiment": "neutral",
+                    "analysis_method": "word_boundary_keyword_heuristic",
+                }
+
             bias_indicators = {
                 "left_bias": ["progressive", "liberal", "social justice", "inequality"],
                 "right_bias": ["conservative", "traditional", "law and order", "free market"],
@@ -4787,11 +4739,14 @@ class VettingService:
                 "objective": ["according to", "data shows", "research indicates", "officials state"]
             }
 
-            content_lower = content.lower()
+            content_lower = text.lower()
             bias_scores = {}
 
             for bias_type, keywords in bias_indicators.items():
-                score = sum(1 for keyword in keywords if keyword in content_lower)
+                score = sum(
+                    1 for keyword in keywords
+                    if re.search(rf"\b{re.escape(keyword)}\b", content_lower)
+                )
                 bias_scores[bias_type] = score
 
             # Determine overall bias
@@ -4809,11 +4764,31 @@ class VettingService:
                 bias_level = "MODERATE_BIAS"
                 bias_score = 60
 
+            # Lightweight word-boundary lexicon polarity (replaces hardcoded "neutral")
+            pos_words = (
+                "good", "great", "positive", "benefit", "growth", "optimistic",
+                "gain", "win", "strong", "record", "surge", "rise", "improve", "success",
+            )
+            neg_words = (
+                "bad", "poor", "negative", "loss", "drop", "decline", "fall",
+                "weak", "crisis", "fear", "warn", "risk", "fail", "collapse",
+                "death", "killed", "attack", "fraud", "fined", "threat",
+            )
+            pos_count = sum(1 for w in pos_words if re.search(rf"\b{re.escape(w)}\b", content_lower))
+            neg_count = sum(1 for w in neg_words if re.search(rf"\b{re.escape(w)}\b", content_lower))
+            if pos_count > neg_count:
+                sentiment_label = "positive"
+            elif neg_count > pos_count:
+                sentiment_label = "negative"
+            else:
+                sentiment_label = "neutral"
+
             return {
                 "score": bias_score,
                 "bias_level": bias_level,
                 "bias_indicators": bias_scores,
-                "sentiment": "neutral"  # Simplified - could be enhanced with sentiment analysis
+                "sentiment": sentiment_label,
+                "analysis_method": "word_boundary_keyword_heuristic",
             }
 
         except Exception as e:

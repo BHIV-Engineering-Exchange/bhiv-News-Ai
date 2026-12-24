@@ -1,0 +1,1284 @@
+{
+  "article_count": 30,
+  "has_spacy_ner": true,
+  "classification": {
+    "accuracy": 0.6667,
+    "macro_f1": 0.6677,
+    "correct": 20,
+    "total": 30,
+    "per_category": {
+      "Business": {
+        "support": 5,
+        "tp": 4,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.6667,
+        "recall": 0.8,
+        "f1": 0.7273
+      },
+      "Crime": {
+        "support": 0,
+        "tp": 0,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "Education": {
+        "support": 2,
+        "tp": 2,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.6667,
+        "recall": 1.0,
+        "f1": 0.8
+      },
+      "Entertainment": {
+        "support": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Environment": {
+        "support": 3,
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "Health": {
+        "support": 3,
+        "tp": 2,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1": 0.8
+      },
+      "Politics": {
+        "support": 5,
+        "tp": 4,
+        "fp": 4,
+        "fn": 1,
+        "precision": 0.5,
+        "recall": 0.8,
+        "f1": 0.6154
+      },
+      "Sports": {
+        "support": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "Technology": {
+        "support": 6,
+        "tp": 3,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6667
+      },
+      "World": {
+        "support": 2,
+        "tp": 1,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.3333,
+        "recall": 0.5,
+        "f1": 0.4
+      }
+    },
+    "unclassified_count": 0,
+    "unclassified_rate": 0.0,
+    "mismatches": [
+      {
+        "case_id": "REAL-005",
+        "expected": "Business",
+        "predicted": "World",
+        "confidence": 0.7,
+        "matched_keywords": [
+          "iran",
+          "foreign"
+        ]
+      },
+      {
+        "case_id": "REAL-008",
+        "expected": "Environment",
+        "predicted": "Politics",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "delhi"
+        ]
+      },
+      {
+        "case_id": "REAL-015",
+        "expected": "World",
+        "predicted": "Politics",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "president"
+        ]
+      },
+      {
+        "case_id": "REAL-016",
+        "expected": "Technology",
+        "predicted": "World",
+        "confidence": 0.8,
+        "matched_keywords": [
+          "russia",
+          "ukraine",
+          "war"
+        ]
+      },
+      {
+        "case_id": "REAL-018",
+        "expected": "Technology",
+        "predicted": "Business",
+        "confidence": 0.7,
+        "matched_keywords": [
+          "investment",
+          "industry"
+        ]
+      },
+      {
+        "case_id": "REAL-021",
+        "expected": "Health",
+        "predicted": "Politics",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "government"
+        ]
+      },
+      {
+        "case_id": "REAL-022",
+        "expected": "Environment",
+        "predicted": "Politics",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "governor"
+        ]
+      },
+      {
+        "case_id": "REAL-026",
+        "expected": "Technology",
+        "predicted": "Business",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "company"
+        ]
+      },
+      {
+        "case_id": "REAL-028",
+        "expected": "Politics",
+        "predicted": "Crime",
+        "confidence": 0.7,
+        "matched_keywords": [
+          "court",
+          "judge"
+        ]
+      },
+      {
+        "case_id": "REAL-029",
+        "expected": "Environment",
+        "predicted": "Education",
+        "confidence": 0.55,
+        "matched_keywords": [
+          "university"
+        ]
+      }
+    ]
+  },
+  "ner": {
+    "combined": {
+      "tp": 197,
+      "fp": 110,
+      "fn": 101,
+      "precision": 0.6417,
+      "recall": 0.6611,
+      "f1": 0.6512
+    },
+    "by_type": {
+      "organizations": {
+        "tp": 51,
+        "fp": 63,
+        "fn": 37,
+        "precision": 0.4474,
+        "recall": 0.5795,
+        "f1": 0.505
+      },
+      "locations": {
+        "tp": 70,
+        "fp": 13,
+        "fn": 13,
+        "precision": 0.8434,
+        "recall": 0.8434,
+        "f1": 0.8434
+      },
+      "names": {
+        "tp": 56,
+        "fp": 29,
+        "fn": 17,
+        "precision": 0.6588,
+        "recall": 0.7671,
+        "f1": 0.7089
+      },
+      "dates": {
+        "tp": 20,
+        "fp": 5,
+        "fn": 34,
+        "precision": 0.8,
+        "recall": 0.3704,
+        "f1": 0.5063
+      }
+    },
+    "acronyms": {
+      "expected": 25,
+      "recognized": 20,
+      "recognition_rate": 0.8,
+      "details": [
+        {
+          "case_id": "REAL-002",
+          "acronym": "NDA",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-002",
+          "acronym": "PTI",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-004",
+          "acronym": "BSE",
+          "recognized": false
+        },
+        {
+          "case_id": "REAL-004",
+          "acronym": "FOMC",
+          "recognized": false
+        },
+        {
+          "case_id": "REAL-004",
+          "acronym": "ITC",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-004",
+          "acronym": "NSE",
+          "recognized": false
+        },
+        {
+          "case_id": "REAL-004",
+          "acronym": "NTPC",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-006",
+          "acronym": "ICC",
+          "recognized": false
+        },
+        {
+          "case_id": "REAL-007",
+          "acronym": "BCCI",
+          "recognized": false
+        },
+        {
+          "case_id": "REAL-009",
+          "acronym": "BSNL",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-012",
+          "acronym": "NMC",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-013",
+          "acronym": "NCERT",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-014",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-015",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-016",
+          "acronym": "BBC",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-016",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-018",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-020",
+          "acronym": "WHO",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-021",
+          "acronym": "BBC",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-022",
+          "acronym": "FAA",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-022",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-026",
+          "acronym": "NHTSA",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-028",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-029",
+          "acronym": "US",
+          "recognized": true
+        },
+        {
+          "case_id": "REAL-030",
+          "acronym": "US",
+          "recognized": true
+        }
+      ]
+    },
+    "html_noise_leakage_count": 0,
+    "html_noise_hits": [],
+    "duplicate_entity_count": 0,
+    "duplicate_entities": [],
+    "malformed_entity_count": 0,
+    "malformed_entities": []
+  },
+  "sankalp_sentiment": {
+    "polarity": {
+      "accuracy": 0.5,
+      "macro_f1": 0.5158,
+      "correct": 15,
+      "total": 30,
+      "per_category": {
+        "negative": {
+          "support": 15,
+          "tp": 3,
+          "fp": 2,
+          "fn": 12,
+          "precision": 0.6,
+          "recall": 0.2,
+          "f1": 0.3
+        },
+        "neutral": {
+          "support": 12,
+          "tp": 9,
+          "fp": 10,
+          "fn": 3,
+          "precision": 0.4737,
+          "recall": 0.75,
+          "f1": 0.5806
+        },
+        "positive": {
+          "support": 3,
+          "tp": 3,
+          "fp": 3,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.6667
+        }
+      }
+    },
+    "tone": {
+      "accuracy": 0.7,
+      "macro_f1": 0.5286,
+      "correct": 21,
+      "total": 30,
+      "per_category": {
+        "calm": {
+          "support": 26,
+          "tp": 18,
+          "fp": 1,
+          "fn": 8,
+          "precision": 0.9474,
+          "recall": 0.6923,
+          "f1": 0.8
+        },
+        "joyful": {
+          "support": 1,
+          "tp": 1,
+          "fp": 5,
+          "fn": 0,
+          "precision": 0.1667,
+          "recall": 1.0,
+          "f1": 0.2857
+        },
+        "urgent": {
+          "support": 3,
+          "tp": 2,
+          "fp": 3,
+          "fn": 1,
+          "precision": 0.4,
+          "recall": 0.6667,
+          "f1": 0.5
+        }
+      }
+    }
+  },
+  "vetting": {
+    "source_credibility_distribution": {
+      "min": 70,
+      "max": 90,
+      "mean": 88,
+      "median": 90.0,
+      "labels": {
+        "HIGH": 27,
+        "MEDIUM": 3
+      },
+      "by_domain": {
+        "thehindu.com": {
+          "score": 90,
+          "label": "HIGH",
+          "key_used": "credibility",
+          "expected_tier": "HIGH"
+        },
+        "indianexpress.com": {
+          "score": 90,
+          "label": "HIGH",
+          "key_used": "credibility",
+          "expected_tier": "HIGH"
+        },
+        "bbc.co.uk": {
+          "score": 90,
+          "label": "HIGH",
+          "key_used": "credibility",
+          "expected_tier": "HIGH"
+        },
+        "techcrunch.com": {
+          "score": 70,
+          "label": "MEDIUM",
+          "key_used": "credibility",
+          "expected_tier": "MEDIUM"
+        },
+        "theguardian.com": {
+          "score": 90,
+          "label": "HIGH",
+          "key_used": "credibility",
+          "expected_tier": "HIGH"
+        }
+      },
+      "by_expected_tier": {
+        "HIGH": {
+          "count": 27,
+          "mean_score": 90,
+          "unique_scores": [
+            90
+          ]
+        },
+        "MEDIUM": {
+          "count": 3,
+          "mean_score": 70,
+          "unique_scores": [
+            70
+          ]
+        }
+      }
+    },
+    "bias_and_sentiment": {
+      "bias_levels": {
+        "NEUTRAL": 21,
+        "OBJECTIVE": 9
+      },
+      "sentiments": {
+        "neutral": 17,
+        "positive": 5,
+        "negative": 8
+      }
+    },
+    "quality_score_distribution": {
+      "min": 70.0,
+      "max": 100,
+      "mean": 84.07,
+      "median": 83.5
+    },
+    "authenticity_score_distribution": {
+      "min": 71.5,
+      "max": 84.8,
+      "mean": 78.37,
+      "median": 77.1
+    },
+    "offline_cross_verify_claims": {
+      "score": 50,
+      "verification_status": "UNAVAILABLE",
+      "verified_claims": 0,
+      "total_claims_checked": 2,
+      "details": [
+        {
+          "claim": "RBI announces liquidity update",
+          "confidence": 50,
+          "verification_found": false,
+          "provider": "none",
+          "error": "Search unavailable"
+        },
+        {
+          "claim": "The Reserve Bank of India announced updated liquidity norms",
+          "confidence": 50,
+          "verification_found": false,
+          "provider": "none",
+          "error": "Search unavailable"
+        }
+      ],
+      "reasoning": "External claim-verification providers were unavailable"
+    },
+    "consistency_issues": []
+  },
+  "per_article": [
+    {
+      "case_id": "REAL-001",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Politics",
+      "pred_category": "Politics",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 85.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 7,
+        "locations": 1,
+        "names": 9,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-002",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Politics",
+      "pred_category": "Politics",
+      "clf_confidence": 0.95,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 72.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 11,
+        "locations": 4,
+        "names": 4,
+        "dates": 2
+      }
+    },
+    {
+      "case_id": "REAL-003",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Business",
+      "pred_category": "Business",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 75.0,
+      "vetting_authenticity_score": 74.5,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 1,
+        "names": 1,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-004",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Business",
+      "pred_category": "Business",
+      "clf_confidence": 0.9,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "positive",
+      "vetting_quality_score": 75.0,
+      "vetting_authenticity_score": 81.2,
+      "entity_counts": {
+        "organizations": 10,
+        "locations": 2,
+        "names": 2,
+        "dates": 2
+      }
+    },
+    {
+      "case_id": "REAL-005",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Business",
+      "pred_category": "World",
+      "clf_confidence": 0.7,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "negative",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 80.0,
+      "vetting_authenticity_score": 81.2,
+      "entity_counts": {
+        "organizations": 2,
+        "locations": 2,
+        "names": 3,
+        "dates": 2
+      }
+    },
+    {
+      "case_id": "REAL-006",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Sports",
+      "pred_category": "Sports",
+      "clf_confidence": 0.8,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 70.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 4,
+        "locations": 3,
+        "names": 6,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-007",
+      "publisher": "The Hindu",
+      "domain": "thehindu.com",
+      "gt_category": "Sports",
+      "pred_category": "Sports",
+      "clf_confidence": 0.9,
+      "gt_polarity": "positive",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 79.0,
+      "vetting_authenticity_score": 77.7,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 2,
+        "names": 4,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-008",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Environment",
+      "pred_category": "Politics",
+      "clf_confidence": 0.55,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 80.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 2,
+        "locations": 1,
+        "names": 1,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-009",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Business",
+      "pred_category": "Business",
+      "clf_confidence": 0.7,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "positive",
+      "vetting_quality_score": 75.0,
+      "vetting_authenticity_score": 80.0,
+      "entity_counts": {
+        "organizations": 10,
+        "locations": 4,
+        "names": 2,
+        "dates": 2
+      }
+    },
+    {
+      "case_id": "REAL-010",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Business",
+      "pred_category": "Business",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "negative",
+      "sankalp_tone": "urgent",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 87.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 4,
+        "locations": 0,
+        "names": 3,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-011",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Politics",
+      "pred_category": "Politics",
+      "clf_confidence": 0.7,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 90.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 7,
+        "locations": 1,
+        "names": 0,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-012",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Education",
+      "pred_category": "Education",
+      "clf_confidence": 0.8,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 95.0,
+      "vetting_authenticity_score": 80.0,
+      "entity_counts": {
+        "organizations": 5,
+        "locations": 0,
+        "names": 2,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-013",
+      "publisher": "The Indian Express",
+      "domain": "indianexpress.com",
+      "gt_category": "Education",
+      "pred_category": "Education",
+      "clf_confidence": 0.8,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 75.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 8,
+        "locations": 3,
+        "names": 11,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-014",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "World",
+      "pred_category": "World",
+      "clf_confidence": 0.8,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 82.0,
+      "vetting_authenticity_score": 81.2,
+      "entity_counts": {
+        "organizations": 1,
+        "locations": 4,
+        "names": 2,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-015",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "World",
+      "pred_category": "Politics",
+      "clf_confidence": 0.55,
+      "gt_polarity": "positive",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "positive",
+      "vetting_quality_score": 100,
+      "vetting_authenticity_score": 82.5,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 6,
+        "names": 3,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-016",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Technology",
+      "pred_category": "World",
+      "clf_confidence": 0.8,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 100,
+      "vetting_authenticity_score": 84.8,
+      "entity_counts": {
+        "organizations": 6,
+        "locations": 5,
+        "names": 1,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-017",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Technology",
+      "pred_category": "Technology",
+      "clf_confidence": 0.55,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "urgent",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 92.0,
+      "vetting_authenticity_score": 82.5,
+      "entity_counts": {
+        "organizations": 1,
+        "locations": 0,
+        "names": 2,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-018",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Technology",
+      "pred_category": "Business",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 75.0,
+      "vetting_authenticity_score": 77.7,
+      "entity_counts": {
+        "organizations": 1,
+        "locations": 7,
+        "names": 1,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-019",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Health",
+      "pred_category": "Health",
+      "clf_confidence": 0.7,
+      "gt_polarity": "positive",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "positive",
+      "vetting_quality_score": 87.0,
+      "vetting_authenticity_score": 81.3,
+      "entity_counts": {
+        "organizations": 2,
+        "locations": 2,
+        "names": 2,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-020",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Health",
+      "pred_category": "Health",
+      "clf_confidence": 0.8,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "negative",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 100,
+      "vetting_authenticity_score": 78.9,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 2,
+        "names": 2,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-021",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Health",
+      "pred_category": "Politics",
+      "clf_confidence": 0.55,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 74.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 2,
+        "locations": 1,
+        "names": 0,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-022",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Environment",
+      "pred_category": "Politics",
+      "clf_confidence": 0.55,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "negative",
+      "sankalp_tone": "urgent",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 95.0,
+      "vetting_authenticity_score": 83.6,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 8,
+        "names": 2,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-023",
+      "publisher": "BBC News",
+      "domain": "bbc.co.uk",
+      "gt_category": "Entertainment",
+      "pred_category": "Entertainment",
+      "clf_confidence": 0.9,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 92.0,
+      "vetting_authenticity_score": 82.5,
+      "entity_counts": {
+        "organizations": 0,
+        "locations": 3,
+        "names": 5,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-024",
+      "publisher": "BBC Sport",
+      "domain": "bbc.co.uk",
+      "gt_category": "Sports",
+      "pred_category": "Sports",
+      "clf_confidence": 0.7,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "urgent",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 74.0,
+      "vetting_authenticity_score": 78.5,
+      "entity_counts": {
+        "organizations": 4,
+        "locations": 4,
+        "names": 2,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-025",
+      "publisher": "TechCrunch",
+      "domain": "techcrunch.com",
+      "gt_category": "Technology",
+      "pred_category": "Technology",
+      "clf_confidence": 0.7,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "urgent",
+      "vetting_source_score": 70,
+      "vetting_source_label": "MEDIUM",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "positive",
+      "vetting_quality_score": 92.0,
+      "vetting_authenticity_score": 75.0,
+      "entity_counts": {
+        "organizations": 0,
+        "locations": 1,
+        "names": 3,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-026",
+      "publisher": "TechCrunch",
+      "domain": "techcrunch.com",
+      "gt_category": "Technology",
+      "pred_category": "Business",
+      "clf_confidence": 0.55,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 70,
+      "vetting_source_label": "MEDIUM",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 80.0,
+      "vetting_authenticity_score": 71.5,
+      "entity_counts": {
+        "organizations": 5,
+        "locations": 5,
+        "names": 3,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-027",
+      "publisher": "TechCrunch",
+      "domain": "techcrunch.com",
+      "gt_category": "Technology",
+      "pred_category": "Technology",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 70,
+      "vetting_source_label": "MEDIUM",
+      "vetting_bias_level": "OBJECTIVE",
+      "vetting_bias_score": 90,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 87.0,
+      "vetting_authenticity_score": 75.0,
+      "entity_counts": {
+        "organizations": 1,
+        "locations": 0,
+        "names": 1,
+        "dates": 0
+      }
+    },
+    {
+      "case_id": "REAL-028",
+      "publisher": "The Guardian",
+      "domain": "theguardian.com",
+      "gt_category": "Politics",
+      "pred_category": "Crime",
+      "clf_confidence": 0.7,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "neutral",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 90.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 3,
+        "locations": 3,
+        "names": 4,
+        "dates": 2
+      }
+    },
+    {
+      "case_id": "REAL-029",
+      "publisher": "The Guardian",
+      "domain": "theguardian.com",
+      "gt_category": "Environment",
+      "pred_category": "Education",
+      "clf_confidence": 0.55,
+      "gt_polarity": "neutral",
+      "sankalp_polarity": "negative",
+      "sankalp_tone": "calm",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "negative",
+      "vetting_quality_score": 72.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 2,
+        "locations": 4,
+        "names": 1,
+        "dates": 1
+      }
+    },
+    {
+      "case_id": "REAL-030",
+      "publisher": "The Guardian",
+      "domain": "theguardian.com",
+      "gt_category": "Politics",
+      "pred_category": "Politics",
+      "clf_confidence": 0.55,
+      "gt_polarity": "negative",
+      "sankalp_polarity": "positive",
+      "sankalp_tone": "joyful",
+      "vetting_source_score": 90,
+      "vetting_source_label": "HIGH",
+      "vetting_bias_level": "NEUTRAL",
+      "vetting_bias_score": 80,
+      "vetting_bias_sentiment": "neutral",
+      "vetting_quality_score": 92.0,
+      "vetting_authenticity_score": 76.5,
+      "entity_counts": {
+        "organizations": 1,
+        "locations": 4,
+        "names": 3,
+        "dates": 1
+      }
+    }
+  ]
+}

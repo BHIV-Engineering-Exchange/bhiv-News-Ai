@@ -36,9 +36,42 @@ class EntityExtractor:
         r"[6-9]\d{9}"
     )
 
+    # Bounded allowlists for short uppercase acronyms (DEF-NER-02, label-aware).
+    ALLOWED_ORG_ACRONYMS = frozenset({
+        # Indian institutions & regulators
+        "RBI", "BCCI", "ISRO", "DRDO", "SEBI", "IMD", "CBI", "NIA",
+        "CAG", "SBI", "NSE", "BSE", "LIC", "NPCI", "TRAI", "IRDAI",
+        "UIDAI", "HAL", "BEL", "BHEL", "NTPC", "ONGC", "IOC", "TCS",
+        "ITC", "HCL", "BJP", "INC", "AAP", "DMK", "TMC", "NDA", "NMC",
+        # International institutions & governing bodies
+        "ICC", "UN", "EU", "IMF", "WHO", "WTO", "ILO", "FAO",
+        "IAEA", "ICJ", "NATO", "OPEC", "G7", "G20", "IPL", "FIFA",
+        "NASA", "ESA", "CERN", "UNESCO", "UNICEF", "ASEAN", "BRICS",
+        # Public agencies & major broadcasters / wires
+        "FBI", "CIA", "FDA", "CDC", "EPA", "SEC", "FTC", "ECB", "FAA",
+        "FED", "BBC", "CNN", "NPR", "PBS", "PTI", "ANI", "AFP",
+        "IBM", "AMD", "AWS", "SAP", "BMW",
+    })
+
+    ALLOWED_GPE_ACRONYMS = frozenset({
+        "US", "USA", "UK", "UAE", "EU", "PRC", "DRC",
+    })
+
+    REJECTED_UPPERCASE_NOISE = frozenset({
+        "BREAKING", "URGENT", "UPDATE", "UPDATED", "WATCH", "VIDEO",
+        "AUDIO", "PHOTO", "PHOTOS", "LIVE", "EXCLUSIVE", "ALERT",
+        "NEWS", "REPORT", "SUMMARY", "NOTE", "EDIT", "HTML", "HTTP",
+        "HTTPS", "JSON", "XML", "CSV", "SQL", "API", "SDK", "URL",
+        "PDF", "EOF", "TBD", "FYI", "IMO", "LOL", "OMG", "FAQ", "RSS",
+        "IST", "UTC", "GMT", "EST", "PST", "CEO", "CFO", "CTO", "COO",
+        "PMO", "FIR", "GDP", "CPI", "WPI", "IPO", "EMI", "GST", "KYC",
+        "OTP", "SMS", "PIN", "PAN", "XYZ", "ABC", "FOO", "BAR",
+    })
+
     def __init__(self):
         #3
         self.nlp = self._load_nlp_model()
+        self.has_ner = "ner" in getattr(self.nlp, "pipe_names", ())
 
     @staticmethod
     def _load_nlp_model():
@@ -114,9 +147,12 @@ class EntityExtractor:
             if normalized in self.TECH_STACK_TERMS:
                 continue
  
-            # --->Early Noise Filtering
-            if len(value) <= 3 and value.isupper():
-                continue
+            # --->Early Noise Filtering (DEF-NER-02: label-aware bounded acronym allowlist)
+            if value.isupper():
+                if value in self.REJECTED_UPPERCASE_NOISE:
+                    continue
+                if len(value) <= 3 and not self._is_allowed_short_acronym(value, entity.label_):
+                    continue
 
             if entity.label_ != "DATE" and re.search(r"\d{3,}", value):
                 continue
@@ -143,10 +179,10 @@ class EntityExtractor:
 
 
             elif entity.label_ == "ORG" :
-                organizations.add(value)
+                organizations.add(value.upper() if value.isupper() else value)
 
             elif entity.label_ == "GPE" :
-                locations.add(value)
+                locations.add(value.upper() if value.isupper() else value)
 
             elif entity.label_ == "DATE":
                 if ( not self._looks_like_phone(value) 
@@ -226,6 +262,16 @@ class EntityExtractor:
                 found_skills.add(skill)
 
         return found_skills
+
+    def _is_allowed_short_acronym(self, value: str, label: str) -> bool:
+        """Allow recognized short uppercase acronyms only under matching ORG/GPE labels."""
+        if not value.isupper() or not re.fullmatch(r"[A-Z][A-Z0-9]{1,5}", value):
+            return False
+        if label == "ORG":
+            return value in self.ALLOWED_ORG_ACRONYMS
+        if label == "GPE":
+            return value in self.ALLOWED_GPE_ACRONYMS
+        return False
 
     def _is_valid_entity(self,entity_text: str, entity_type: str):
 
