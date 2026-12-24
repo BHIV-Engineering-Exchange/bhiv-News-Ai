@@ -130,3 +130,91 @@ def test_ner_evaluation_metrics_on_public_news(cases_by_subset):
     assert date_m["recall"] >= 0.90, f"Date recall regressed: {date_m}"
     assert date_m["f1"] >= 0.90, f"Date F1 regressed (baseline was 0.0769): {date_m}"
     assert all_m["f1"] >= 0.70, f"Combined NER F1 regressed (baseline was 0.5135): {all_m}"
+
+
+# ---------------------------------------------------------------------------
+# DEF-NER-02 Regression Tests: label-aware bounded uppercase acronym handling
+# ---------------------------------------------------------------------------
+
+class _FakeSpan:
+    def __init__(self, text: str, label: str):
+        self.text = text
+        self.label_ = label
+
+
+class _FakeDoc:
+    def __init__(self, ents: list[_FakeSpan]):
+        self.ents = ents
+
+
+def _make_stub_extractor(ents: list[_FakeSpan]) -> EntityExtractor:
+    extractor = EntityExtractor.__new__(EntityExtractor)
+    extractor.nlp = lambda _text: _FakeDoc(ents)
+    extractor.has_ner = True
+    return extractor
+
+
+@pytest.mark.parametrize("acronym", ["RBI", "BCCI", "ICC", "UN", "EU", "IMF"])
+def test_def_ner_02_recognizes_required_org_acronyms_stubbed(acronym):
+    extractor = _make_stub_extractor([_FakeSpan(acronym, "ORG")])
+    result = extractor.extract(f"Statement issued by the {acronym} today.")
+    assert acronym in result["organizations"], f"{acronym} missing from {result['organizations']}"
+
+
+def test_def_ner_02_rejects_arbitrary_uppercase_and_wrong_label_tokens():
+    extractor = _make_stub_extractor([
+        _FakeSpan("XYZ", "ORG"),
+        _FakeSpan("ABC", "ORG"),
+        _FakeSpan("FOO", "ORG"),
+        _FakeSpan("BREAKING", "ORG"),
+        _FakeSpan("URGENT", "ORG"),
+        _FakeSpan("RBI", "PERSON"),   # wrong label must be rejected
+        _FakeSpan("UN", "WORK_OF_ART"),
+        _FakeSpan("IMF", "EVENT"),
+        _FakeSpan("EU", "GPE"),       # EU allowed under GPE as well
+        _FakeSpan("USA", "GPE"),
+        _FakeSpan("UK", "GPE"),
+        _FakeSpan("ZZ", "GPE"),       # arbitrary 2-letter token rejected
+    ])
+    result = extractor.extract("Mixed tokens test.")
+    assert result["organizations"] == []
+    assert result["names"] == []
+    assert set(result["locations"]) == {"EU", "USA", "UK"}
+
+
+def test_def_ner_02_mixed_case_orgs_and_deduplication():
+    extractor = _make_stub_extractor([
+        _FakeSpan("RBI", "ORG"),
+        _FakeSpan("RBI", "ORG"),
+        _FakeSpan("Microsoft", "ORG"),
+        _FakeSpan("Microsoft", "ORG"),
+        _FakeSpan("World Bank", "ORG"),
+        _FakeSpan("The Hindu", "ORG"),
+    ])
+    result = extractor.extract("RBI and Microsoft spoke with World Bank and The Hindu.")
+    assert result["organizations"] == ["Microsoft", "RBI", "The Hindu", "World Bank"]
+
+
+def test_def_ner_02_live_spacy_acronyms():
+    extractor = EntityExtractor()
+    if "ner" not in getattr(extractor.nlp, "pipe_names", ()):
+        pytest.skip("spaCy trained NER model not installed in this environment")
+
+    text = "The RBI, BCCI, ICC, UN, EU, and IMF met with Microsoft while BREAKING and XYZ appeared."
+    result = extractor.extract(text)
+    found = set(result["organizations"]) | set(result["locations"])
+    for acronym in ("RBI", "BCCI", "ICC", "UN", "EU", "IMF"):
+        assert acronym in found, f"Live NER missed {acronym}: {result}"
+    assert "Microsoft" in result["organizations"]
+    assert "XYZ" not in found
+    assert "BREAKING" not in found
+
+
+def test_entity_extractor_graceful_when_spacy_unavailable(monkeypatch):
+    import analysis.entity_extractor as ee_mod
+
+    monkeypatch.setattr(ee_mod, "spacy", None)
+    extractor = ee_mod.EntityExtractor()
+    assert extractor.has_ner is False
+    result = extractor.extract("RBI and UN met in Delhi on December 24, 2026.")
+    assert result == {"names": [], "organizations": [], "locations": [], "dates": []}

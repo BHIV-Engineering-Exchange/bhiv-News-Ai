@@ -3803,8 +3803,8 @@ class VettingService:
         if len(paragraphs) >= 3:
             score += 10
 
-        # Check for quotes (indicates sources)
-        quote_count = content.count('"') + content.count('"') + content.count('"')
+        # Check for quotes (indicates sources); count straight and curly double quotes once each
+        quote_count = content.count('"') + content.count('\u201c') + content.count('\u201d')
         if quote_count >= 4:  # At least 2 quotes
             score += 15
 
@@ -3866,7 +3866,10 @@ class VettingService:
 
     @staticmethod
     def _domain_matches(host: str, candidate: str) -> bool:
-        clean_host = (host or "").lower().split(":")[0].strip()
+        clean_host = (host or "").lower()
+        if "@" in clean_host:
+            clean_host = clean_host.rsplit("@", 1)[-1]
+        clean_host = clean_host.split(":", 1)[0].strip().strip(".")
         if clean_host.startswith("www."):
             clean_host = clean_host[4:]
         return clean_host == candidate or clean_host.endswith(f".{candidate}")
@@ -3875,21 +3878,49 @@ class VettingService:
     async def analyze_source_credibility(url: str) -> Dict[str, Any]:
         """Analyze the credibility of the news source across international, UK, and Indian outlets."""
         try:
-            host = urlparse(url).netloc.lower().split(":")[0].strip()
+            raw_url = (url or "").strip()
+            if not raw_url:
+                msg = "No source URL provided"
+                return {
+                    "score": 55,
+                    "level": "UNKNOWN",
+                    "credibility": "UNKNOWN",
+                    "domain": "",
+                    "reasoning": msg,
+                    "notes": msg,
+                }
+
+            parsed_url = raw_url if "://" in raw_url else f"https://{raw_url}"
+            host = urlparse(parsed_url).netloc.lower()
+            if "@" in host:
+                host = host.rsplit("@", 1)[-1]
+            host = host.split(":", 1)[0].strip().strip(".")
             domain = host[4:] if host.startswith("www.") else host
+
+            if not domain:
+                msg = "Unable to parse source domain"
+                return {
+                    "score": 55,
+                    "level": "UNKNOWN",
+                    "credibility": "UNKNOWN",
+                    "domain": "",
+                    "reasoning": msg,
+                    "notes": msg,
+                }
 
             highly_credible = (
                 'reuters.com', 'apnews.com', 'ap.org', 'bbc.com', 'bbc.co.uk',
                 'npr.org', 'pbs.org', 'cspan.org', 'wsj.com', 'nytimes.com',
                 'washingtonpost.com', 'theguardian.com', 'economist.com', 'ft.com',
                 'thehindu.com', 'indianexpress.com', 'ptinews.com', 'livemint.com',
-                'business-standard.com', 'deccanherald.com',
+                'business-standard.com', 'deccanherald.com', 'dw.com',
             )
 
             credible = (
                 'cnn.com', 'abcnews.go.com', 'cbsnews.com', 'nbcnews.com',
                 'usatoday.com', 'time.com', 'newsweek.com', 'politico.com',
                 'axios.com', 'bloomberg.com', 'fortune.com', 'techcrunch.com',
+                'theverge.com', 'arstechnica.com', 'wired.com',
                 'hindustantimes.com', 'ndtv.com', 'timesofindia.indiatimes.com',
                 'economictimes.indiatimes.com', 'moneycontrol.com', 'news18.com',
                 'scroll.in', 'thewire.in', 'aninews.in', 'aljazeera.com', 'msnbc.com',
@@ -4228,13 +4259,27 @@ class VettingService:
                     print(f"Verification search failed for '{phrase}': {e}")
 
             if verification_results:
-                avg_score = sum(r.get("confidence", 50) for r in verification_results) / len(verification_results)
-                verified_count = len([r for r in verification_results if r.get("confidence", 0) > 65])
+                available_results = [
+                    r for r in verification_results
+                    if r.get("provider") not in (None, "none")
+                ]
+                if not available_results:
+                    return {
+                        "score": 50,
+                        "verification_status": "UNAVAILABLE",
+                        "verified_claims": 0,
+                        "total_claims_checked": len(verification_results),
+                        "verification_method": "unavailable",
+                        "details": verification_results,
+                        "reasoning": "External claim-verification providers were unavailable",
+                    }
+                avg_score = sum(r.get("confidence", 50) for r in available_results) / len(available_results)
+                verified_count = len([r for r in available_results if r.get("confidence", 0) > 65])
                 response: Dict[str, Any] = {
                     "score": round(avg_score, 1),
                     "verification_status": "VERIFIED" if avg_score > 70 else "MIXED" if avg_score > 45 else "UNVERIFIED",
                     "verified_claims": verified_count,
-                    "total_claims_checked": len(verification_results),
+                    "total_claims_checked": len(available_results),
                     "verification_method": "search_corroboration",
                     "details": verification_results,
                 }
@@ -4575,16 +4620,38 @@ class VettingService:
     async def detect_bias_and_sentiment(content: str) -> Dict[str, Any]:
         """Detect bias and sentiment in news content using word-boundary cue matching."""
         try:
+            text = (content or "").strip()
+            if not text:
+                return {
+                    "score": 50,
+                    "bias_level": "INSUFFICIENT_TEXT",
+                    "bias_indicators": {
+                        "left_bias": 0,
+                        "right_bias": 0,
+                        "emotional": 0,
+                        "neutral": 0,
+                    },
+                    "sentiment": "neutral",
+                    "analysis_method": "word_boundary_keyword_heuristic",
+                }
+
             bias_indicators = {
                 "left_bias": ["progressive", "liberal", "democratic", "social justice"],
                 "right_bias": ["conservative", "traditional", "republican", "free market", "law and order"],
                 "emotional": ["outrageous", "shocking", "devastating", "incredible", "unbelievable"],
                 "neutral": ["according to", "reported", "stated", "data shows", "research indicates"],
             }
-            positive_words = ["good", "great", "positive", "benefit", "growth", "gain", "rise", "improve", "success"]
-            negative_words = ["bad", "poor", "negative", "loss", "drop", "decline", "crisis", "fear", "risk", "fail"]
+            positive_words = [
+                "good", "great", "positive", "benefit", "growth", "optimistic",
+                "gain", "win", "strong", "record", "surge", "rise", "improve", "success",
+            ]
+            negative_words = [
+                "bad", "poor", "negative", "loss", "drop", "decline", "fall",
+                "weak", "crisis", "fear", "warn", "risk", "fail", "collapse",
+                "death", "killed", "attack", "fraud", "fined", "threat",
+            ]
 
-            content_lower = (content or "").lower()
+            content_lower = text.lower()
 
             def _count_terms(terms):
                 return sum(
@@ -4628,6 +4695,7 @@ class VettingService:
                 "bias_level": bias_level,
                 "bias_indicators": scores,
                 "sentiment": sentiment,
+                "analysis_method": "word_boundary_keyword_heuristic",
             }
 
         except Exception as e:

@@ -5,10 +5,10 @@
     "platform": "Windows-11-10.0.26300-SP0",
     "git": {
       "branch": "tanishka/intelligence-validation-dec2026",
-      "commit": "50c52d12d1828e649e307dcd2c43a72e379ab06a",
-      "short_commit": "50c52d1"
+      "commit": "90e8ee87e3b29f34d924836a07227aec90fd1d65",
+      "short_commit": "90e8ee8"
     },
-    "timestamp_utc": "2026-12-21T10:09:49.286551+00:00",
+    "timestamp_utc": "2026-12-24T06:22:03.707091+00:00",
     "vision_runtime_url_set": false,
     "bucket_url_set": false,
     "qcg_url_set": false,
@@ -834,20 +834,20 @@
   "entity_extraction": {
     "sample_size": 25,
     "locations": {
-      "tp": 12,
+      "tp": 14,
       "fp": 1,
-      "fn": 3,
-      "precision": 0.9231,
-      "recall": 0.8,
-      "f1": 0.8571
+      "fn": 1,
+      "precision": 0.9333,
+      "recall": 0.9333,
+      "f1": 0.9333
     },
     "organizations": {
-      "tp": 6,
+      "tp": 7,
       "fp": 2,
-      "fn": 6,
-      "precision": 0.75,
-      "recall": 0.5,
-      "f1": 0.6
+      "fn": 5,
+      "precision": 0.7778,
+      "recall": 0.5833,
+      "f1": 0.6667
     },
     "dates": {
       "tp": 1,
@@ -858,25 +858,25 @@
       "f1": 1.0
     },
     "all_entities": {
-      "tp": 19,
+      "tp": 22,
       "fp": 3,
-      "fn": 9,
-      "precision": 0.8636,
-      "recall": 0.6786,
-      "f1": 0.76
+      "fn": 6,
+      "precision": 0.88,
+      "recall": 0.7857,
+      "f1": 0.8302
     }
   },
   "summarizer": {
     "sample_size": 25,
     "mode": "extractive_fallback_only (broken os.environ.get keys in summarizer.py)",
     "mean_lexical_faithfulness": 1.0,
-    "mean_latency_ms": 0.02
+    "mean_latency_ms": 0.029
   },
   "latency_ms": {
-    "news_intelligence_service_mean": 10.656,
-    "news_intelligence_service_max": 19.934,
-    "sentiment_mean": 0.193,
-    "summarizer_mean": 0.02
+    "news_intelligence_service_mean": 17.972,
+    "news_intelligence_service_max": 33.15,
+    "sentiment_mean": 0.3,
+    "summarizer_mean": 0.029
   },
   "public_news_cases": [
     {
@@ -1058,6 +1058,7 @@
           "Iran",
           "Israel",
           "Russia",
+          "USA",
           "Ukraine"
         ],
         "dates": []
@@ -1251,7 +1252,8 @@
           "United Nations"
         ],
         "locations": [
-          "China"
+          "China",
+          "USA"
         ],
         "dates": []
       },
@@ -1305,7 +1307,9 @@
       "actual_tone": "calm",
       "validated_entities": {
         "names": [],
-        "organizations": [],
+        "organizations": [
+          "RBI"
+        ],
         "locations": [],
         "dates": []
       },
@@ -1991,7 +1995,7 @@
       {
         "case_id": "MM-007",
         "kind": "satellite_valid",
-        "detail": "trace_id=SAM-e28dc1af-430e-41ef-aa19-13a5fe01bd40 replay=MISS",
+        "detail": "trace_id=SAM-abaf0eba-5cf3-4554-a457-8f79fba70aa8 replay=MISS",
         "status": "PASS"
       },
       {
@@ -2211,7 +2215,7 @@
     "status": "VERIFIED",
     "positive_valid": true,
     "positive_output": {
-      "id": "389b557cccae3264",
+      "id": "d07e8c7e2f532d99",
       "title": "OpenAI launched new AI software today",
       "summary_short": "OpenAI launched new AI software today. It promises strong growth and record success",
       "summary_medium": "OpenAI launched new AI software today. It promises strong growth and record success",
@@ -2219,7 +2223,7 @@
       "language": "en",
       "polarity": "positive",
       "tone": "joyful",
-      "timestamp": "2026-12-21T10:09:51.609264"
+      "timestamp": "2026-12-24T06:22:07.955632"
     },
     "empty_input_valid": false
   }
