@@ -147,9 +147,29 @@ VITE_STT_API_URL=http://163.128.209.18:8020
 
 ## 5. Post-Deploy Smoke Checklist
 
-1. **Backend Health**: `GET https://<backend-domain>/health` → HTTP `200`, `"status": "healthy"`.
-2. **Live & Market Feed**: `GET https://<backend-domain>/api/v1/news-feed?category=markets&limit=10` (with auth if `BHIV_AUTH_STRICT=true`) → returns fresh Finnhub/Marketaux/ET/LiveMint items (`200`).
-3. **Frontend Load**: Open `https://samachar.blackholeinfiverse.com` → green **Backend Online** banner, **Markets** & **Trending** work.
-4. **Pravesh Sign-In**: Click **Sign In**, log in at `pravesh.blackholeinfiverse.com`, confirm header displays user email/role instead of `Guest`.
-5. **Analyze Flow**: Open any article → click **Analyze with AI** → confirms Authenticity Score (`0–100`), AI-Generated Summary, and Related Videos.
-6. **STT Proxy**: Check `GET https://<backend-domain>/api/v1/stt/health` → confirms reachability to `163.128.209.18:8020`.
+Set `BACKEND_URL` to the deployed FastAPI HTTPS origin. Confirm it separately
+from the frontend URL. For authenticated checks, use an approved Samachar
+session cookie jar in `SAMACHAR_COOKIE_JAR`.
+
+```bash
+curl -sS -i "$BACKEND_URL/health"
+curl -sS -i "$BACKEND_URL/api/v1/news-feed?category=markets&limit=10"
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/news-feed?category=markets&limit=10"
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/stt/health"
+curl -sS -i https://pravesh.blackholeinfiverse.com/api/auth/contract
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" 'https://pravesh.blackholeinfiverse.com/api/sso/session?app=samachar'
+```
+
+- Backend health should return HTTP 200 with `status=healthy`. In strict mode,
+  the anonymous feed request should return 401 and a real Samachar session
+  should return 200. Check timestamps and source metadata separately before
+  declaring the feed fresh.
+- STT health should return HTTP 200 with `status=online` when the upstream
+  is reachable. Treat a proxy or upstream error as a failed smoke check.
+- Pravesh must identify the session as authenticated with `guest=false`.
+  A guest response verifies reachability only.
+- Open the frontend, sign in, and check Markets, Trending and Analyze with AI
+  for an approved article. Record the actual result for each check.
+- Verify the shared Bucket chain or use an approved isolated test chain before
+  an authorized ingest smoke. Record the receipt and trace ID. If Bucket rejects
+  the parent hash, record the failure and avoid replaying the write blindly.
