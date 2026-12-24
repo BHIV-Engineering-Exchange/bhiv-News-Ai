@@ -40,6 +40,7 @@
 - `unified_tools_backend/quantum_bridge/service.py` — unified 8-layer orchestrator with fresh `SAM-QBG-*` trace ID (fixes `NEW-04`), ReplayStore dedup, formulation, translation, QCG contract validation, decoding, and optional Bucket / Cyber-Kavach emission.
 - `unified_tools_backend/quantum_bridge/__init__.py` — exports all canonical interfaces.
 - `unified_tools_backend/runtime/quantum_bridge_client.py` — refactored into thin backward-compatible legacy adapter delegating all execution to `QuantumBridgeService` (fixes `GAP-001`); omits unset `bucket_*` keys cleanly.
+- `unified_tools_backend/runtime/replay_store.py` *(final pre-push review fix)* — wrapped `cls._connect()` calls with `contextlib.closing(...)` so SQLite OS file handles close cleanly on Windows (resolves `WinError 32` teardown error without changing schema, WAL mode, or durability semantics).
 - `unified_tools_backend/main.py` — tightened `GET /api/v1/quantum/bridge/{trace_id}` with `is_public_retrieval_blocked()` and added `GET /api/v1/quantum/bridge/{trace_id}/status` (`require_read_access`).
 
 ### Tests Created / Updated
@@ -55,5 +56,5 @@
 1. **`BRIDGE_SCHEMA_VERSION = "1.0.0"` preserved**; `CONTRACT_VERSION = "2.0.0"` added.
 2. **Legacy route `POST /api/v1/intelligence/quantum-bridge` preserved** with `require_real_user`. Behavior change required by `NEW-04`: returns a **fresh `trace_id` (`SAM-QBG-*`)** and puts the caller's original classical ID in **`source_trace_id`**, guaranteeing the original classical record in `OutputStore` is never overwritten.
 3. **Behavioral fix required by `GAP-002` & `NEW-02`:** Valid `QUANTUM_LOCAL` / `QUANTUM_SIMULATED` simulator responses now return `200 COMPLETED_SIMULATED` (instead of `503 BLOCKED`); explicit `BLOCKED` responses (HTTP `200` or `503`) now always return `503 BLOCKED`.
-4. **No external repos or frontend files modified** (`bhiv-QCG-audit`, `blackhole-frontend`, `governance/samachar_guptachar.py`, `runtime/guptachar_boundary.py`, `runtime/output_store.py`, `runtime/replay_store.py` all untouched).
-5. **Minor observation (unmodified unrelated file):** `ReplayStore._connect()` uses `with sqlite3.connect(...) as conn:` which commits/rolls back on exit without closing the OS file handle on Windows (surfaced only during `TemporaryDirectory` cleanup in `run_e2e_pilot_proof.py`).
+4. **No external repos or frontend files modified** (`bhiv-QCG-audit`, `blackhole-frontend`, `governance/samachar_guptachar.py`, `runtime/guptachar_boundary.py`, `runtime/output_store.py` all untouched).
+5. **Final review fix:** `ReplayStore._connect()` callers wrapped with `contextlib.closing(...)` in `unified_tools_backend/runtime/replay_store.py`, resolving Windows `WinError 32` file-handle retention cleanly (E2E proof exits `0`).

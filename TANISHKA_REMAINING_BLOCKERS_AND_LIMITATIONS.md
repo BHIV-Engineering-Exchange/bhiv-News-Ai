@@ -35,6 +35,7 @@
 
 ## 3. Technical Observations (Non-Blocking)
 
-1. **C4 QAOA shot count delta (`552/1024` vs `555/1024`):** Exact `expected_cut = 3.037109` and `approximation_ratio = 0.759277` matched to 6 decimals at optimal `p=1` angles `(-pi/8, +pi/8)`; `-3` count delta reflects Qiskit `2.6.3` / Aer `0.18.4` RNG vs reference version.
-2. **Unscaled QAOA weights in pilot:** Edge weight `3.8` (`factual_contradiction` + `opposing_claim`) multiplies `gamma` directly; normalizing edge weights by `max(w)` before passing to QAOA is recommended for a follow-up optimization task.
-3. **`ReplayStore._connect()` SQLite handle cleanup on Windows:** Context manager commits without closing the connection, causing `WinError 32` only during `TemporaryDirectory` deletion at process exit (`replay_store.py` left untouched to keep diff minimal).
+1. **C4 QAOA shot count delta (`552/1024` vs `555/1024`):** Exact shot-level reproduction is **not** claimed; `-3` shot delta reflects Qiskit `2.6.3` / Aer `0.18.4` RNG vs reference version. Matching `expected_cut = 3.037109` and `approximation_ratio = 0.759277` retained at optimal `p=1` angles `(-pi/8, +pi/8)`.
+2. **Unscaled QAOA weights in pilot:** Edge weight `3.8` (`factual_contradiction` + `opposing_claim`) multiplies `gamma` directly; normalizing edge weights by `max(w)` prior to QAOA is recommended as a follow-up optimization task.
+3. **TFIM Aer finite-shot variance:** `1024`-shot Aer estimate (`-1.425781`) is a finite-shot variance estimate, not an exact ground-state energy (exact = `-1.4142135623730947` via matrix diagonalization).
+4. **Resolved in final pre-push review:** `ReplayStore._connect()` SQLite handle cleanup on Windows fixed via `contextlib.closing(...)` (`WinError 32` eliminated; E2E proof exits `0`).

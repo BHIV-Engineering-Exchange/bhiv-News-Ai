@@ -28,7 +28,7 @@ No independently owned repository (`bhiv-QCG`, QAL, MQR, VAJRA, ICR, `bhiv-cyber
 | **DEP-08** | **P2 (Concurrency)** | `bhiv-QCG-audit/web_server.py:984-987` (**NEW-07b**) | Make `invocation_map.json` writes atomic + lock-protected (temp file + `os.replace`) to prevent corruption under concurrent `/hybrid/submit` calls. | **Ganesh / Dhiraj** | Open — external |
 | **DEP-09** | **P2 (Mock)** | `bhiv-QCG-audit/web_server.py:1209-1215` (**NEW-07c**) | Remove or clearly label hardcoded mock `{"00": 512, "11": 512}` returned by `GET /quantum/jobs/{job_id}` for `aer-`/`ibmjob-` prefixes when `QISKIT_IBM_TOKEN` is unset. | **Dhiraj / Ganesh** | Open — external |
 | **DEP-10** | **P1 (Bucket)** | `bhiv-News-Ai/unified_tools_backend/analysis/bucket_client.py` (`DEP/blockers.md` #3) | Enable stale `parent_hash` retry and provide reachable `BUCKET_URL` for live persistence verification. | **Ganesh / Bucket Owner** | Open — external |
-| **DEP-11** | **P0 (Security Review)** | `bhiv-News-Ai` Gate C Quantum Bridge & Guptachar guards | Review canonical bridge `NEW-01` fix, fail-closed classification, RBAC/JWT enforcement, and synthetic restricted-record test evidence. | **Ishan** | Pending Gate C completion |
+| **DEP-11** | **P0 (Security Review)** | `bhiv-News-Ai` Gate C Quantum Bridge & Guptachar guards | Review canonical bridge `NEW-01` fix, fail-closed classification, RBAC/JWT enforcement, and synthetic restricted-record test evidence. *(Acceptance scenario #27 remains `DEPENDENCY-BLOCKED` until signed off.)* | **Ishan** | Open — pending formal review |
 
 ---
 

@@ -20,6 +20,9 @@
 - **Fix applied:** Updated patch target to `quantum_bridge.qcg_client.QCGClient.submit_hybrid` and preserved optional `bucket_artifact_id`/`bucket_hash`/`bucket_error` projection in `runtime/quantum_bridge_client.py`.
 - **Re-run:** `tests/test_cyber_kavach_and_durability.py` → **`3 passed, 1 skipped, 1 warning in 5.15s`** *(1 skipped requires live Cyber-Kavach URL).*
 - **Combined post-fix re-run:** `Push-Location unified_tools_backend; ..\.venv\Scripts\python.exe -m pytest tests/test_quantum_bridge.py tests/test_quantum_bridge_qcg.py tests/test_quantum_bridge_contract_and_pilot.py tests/test_cyber_kavach_and_durability.py -q --tb=short; Pop-Location` → **`63 passed, 1 skipped, 4 warnings in 21.15s`**.
+- **Final pre-push 11-file regression (after `ReplayStore` `contextlib.closing` fix):**
+  - Command: `Push-Location unified_tools_backend; ..\.venv\Scripts\python.exe -m pytest tests/test_quantum_bridge.py tests/test_quantum_bridge_qcg.py tests/test_quantum_bridge_contract_and_pilot.py tests/test_bhiv_auth.py tests/test_database_health.py tests/test_governance_and_telemetry.py tests/test_intelligence_http_contract.py tests/test_guptachar_boundary.py tests/test_output_store.py tests/test_replay_store.py tests/test_cyber_kavach_and_durability.py -q --tb=short; Pop-Location`
+  - Result: **`140 passed, 1 skipped, 24 warnings in 52.72s`** (`0 failed`; `1 skipped`: `test_cyber_kavach_and_durability.py::test_samachar_to_cyber_kavach_real_http_e2e` — requires live Cyber-Kavach URL; `24 warnings`: Starlette `python_multipart` & `BlockingPortal`, httpx per-request `cookies`, PyJWT 16-byte test key).
 
 ---
 
@@ -43,9 +46,9 @@
   - Exact classical optimum: `4.0` (`0101`, `1010`)
   - Best sampled quantum solution: `0101` (`277` shots, cut `4.0`) and `1010` (`275` shots, cut `4.0`)
   - Modal bitstring: `0101` (`277/1024`, cut `4.0`, feasible)
-  - Combined optimal counts: **`552/1024`** *(spec reference: `555/1024` — delta of `-3` shots, documented honestly due to Qiskit `2.6.3` / Aer `0.18.4` RNG vs spec version; **not** manipulated)*
-  - Expected cut: **`3.037109`** *(spec reference: `3.037109` — **EXACT 6-decimal match**)*
-  - Approximation ratio: **`0.759277`** *(spec reference: `0.759277` — **EXACT 6-decimal match**)*
+  - Combined optimal counts: **`552/1024`** *(spec reference: `555/1024` — delta of `-3` shots; **exact shot-level reproduction is NOT claimed**, attributed to Qiskit `2.6.3` / Aer `0.18.4` RNG vs reference version)*
+  - Expected cut: **`3.037109`** *(spec reference: `3.037109` — matching)*
+  - Approximation ratio: **`0.759277`** *(spec reference: `0.759277` — matching)*
   - Feasible solution probability (all 16 states valid unconstrained MaxCut): **`1.0`** (`0.539062` optimal)
   - *Raw sample frequency is empirical shot proportion, NOT calibrated confidence.*
 
@@ -54,7 +57,7 @@
 - **Exact ground-state energy:** **`-1.4142135623730947`** *(spec `-1.414213562373095` — machine precision match)*
 - **Spec reference VQE energy `-1.3499755859375`:** variational gap = **`4.542%`** *(exact arithmetic match)*
 - **Fresh COBYLA statevector VQE (`n_local` RY-CX-RY, `reps=1`):** **`-1.414213556026`** (gap `0.000000%` — confirms the 4.542% reference gap is variational/optimizer variance, not a Hamiltonian bug)
-- **Fresh AerSimulator 1024-shot energy estimate (`seed=42`):** **`-1.425781`** (`0.818%` below exact due to finite-shot variance on `ZZ`/`XX` bases: `ZZ={'00': 436, '01': 90, '10': 75, '11': 423}`, `XX={'00': 895, '11': 129}`)
+- **Fresh AerSimulator 1024-shot energy estimate (`seed=42`):** **`-1.425781`** — **finite-shot variance estimate (NOT an exact ground-state energy)**; sits `0.818%` below the exact eigenvalue `-1.4142135623730947` due to finite-shot sampling variance on `ZZ`/`XX` bases (`ZZ={'00': 436, '01': 90, '10': 75, '11': 423}`, `XX={'00': 895, '11': 129}`).
 
 ---
 
@@ -88,9 +91,9 @@
 | 24 | Unauthorized-access rejection | **PASS** | `test_quantum_bridge_requires_authentication`, `test_contract_11_qcg_auth_failure_fails_closed`, `test_bhiv_auth.py` |
 | 25 | Evidence and provenance correlation | **DEPENDENCY-BLOCKED** *(local IDs pass; external crypto/VAJRA blocked)* | Samachar `invocation_id == evidence.trace_id` & `source_trace_id` **PASS**; external QCG ephemeral cert key (`NEW-06`) & VAJRA/ICR (`GAP-007`, **Pritesh / Ganesh**) remain blocked |
 | 26 | Frontend contract accuracy | **PASS** *(handoff-only)* | `TANISHKA_FRONTEND_INTEGRATION_HANDOFF.md` + `GET /api/v1/quantum/bridge/{trace_id}/status` tested; UI edits out of scope (**GAP-006**) |
-| 27 | Full governance and security regression | **PASS** *(pending Ishan sign-off)* | Auth/DB/governance/Guptachar/OutputStore/ReplayStore/Bucket regressions passing (79/79 + 3/3 fixed); formal review queued for **Ishan** (`DEP-11`) |
+| 27 | Full governance and security regression | **DEPENDENCY-BLOCKED** | Automated auth/DB/governance/Guptachar/OutputStore/ReplayStore/Bucket/Quantum-Bridge regressions executed & passing, **but Ishan's formal external security review (`DEP-11`) remains pending** — not marked `PASS` until signed off |
 
-**Updated Tally (27 Scenarios):**
-- **`PASS`: 23** *(19 full code+test PASS + #26 handoff-only + #27 pending Ishan sign-off — clearly noted)*
-- **`FAIL`: 0** *(all 7 Gate A/B Samachar defects resolved!)*
-- **`DEPENDENCY-BLOCKED`: 4** (#20 `GAP-004`/`005`, #21 `GAP-004`, #22 live QPU `GAP-008`, #25 external VAJRA/QCG `GAP-007`/`NEW-06`)
+**Updated Tally (27 Scenarios — Review-Corrected):**
+- **`PASS`: 22** *(scenarios #1–#19, #23, #24, and #26 handoff contract only; UI implementation out of scope per `GAP-006`)*
+- **`FAIL`: 0** *(all 7 Gate A/B Samachar defects resolved)*
+- **`DEPENDENCY-BLOCKED`: 5** (#20 `GAP-004`/`005`, #21 `GAP-004`, #22 live IBM QPU `GAP-008`, #25 external VAJRA/QCG `GAP-007`/`NEW-06`, #27 pending Ishan formal security review `DEP-11`)

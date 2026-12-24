@@ -25,9 +25,9 @@
 | **Gate A** | **APPROVED** | Approved by Ganesh Vishwakarma (`2026-12-24`). |
 | **Gate B** | **APPROVED** | All 3 design specs + decisions `B-01`, `B-02`, `B-03`, separate quantum venv approved. |
 | **Gate C** | **COMPLETE** | Canonical `quantum_bridge/` + thin legacy adapter (`GAP-001`), WP-02 contract (`GAP-002`), `NEW-01`/`02`/`03`/`04`/`08`/`09` fixed, status endpoint added, 60/60 Quantum Bridge tests pass. |
-| **Gate D** | **COMPLETE (Local)** | Separate quantum venv (`qiskit 2.6.3`, `qiskit-aer 0.18.4`, `qiskit-qasm3-import 0.6.0`, `scipy 1.18.1`); QUBO-to-Ising `0.000e+00`, C4 QAOA `expected_cut=3.037109`, `ratio=0.759277`, `opt=552/1024` (vs `555/1024`), TFIM exact `-1.4142135623730947` (`4.542%` ref gap). QAL repo source remains **Dependency-blocked** (`GAP-005`). |
-| **Gate E** | **COMPLETE (Local Sim)** | Real `ConflictDetector` → `OPENQASM 3.0` → real `qiskit_aer.AerSimulator` → `decode_quantum_counts` (rejecting infeasible modal `1111`!) → immutable source SHA-256 → SQLite `ReplayStore` `HIT` after restart → synthetic `GUP-` blocked (`0` QCG calls). Frontend handoff delivered (no UI edits). |
-| **Gate F** | **COMPLETE (Honest)** | All 13/13 `TANISHKA_*.md` deliverables updated; 27-scenario acceptance matrix: **23 `PASS`**, **0 `FAIL`**, **4 `DEPENDENCY-BLOCKED`**. |
+| **Gate D** | **COMPLETE (Local)** | Separate quantum venv (`qiskit 2.6.3`, `qiskit-aer 0.18.4`, `qiskit-qasm3-import 0.6.0`, `scipy 1.18.1`, `numpy 2.5.5`); QUBO-to-Ising `0.000e+00`, C4 QAOA `expected_cut=3.037109`, `ratio=0.759277`, `opt=552/1024` (vs spec `555/1024` — exact shot-level reproduction NOT claimed), TFIM exact `-1.4142135623730947` (`4.542%` spec ref gap; Aer `-1.425781` is finite-shot variance). QAL repo source remains **Dependency-blocked** (`GAP-005`). |
+| **Gate E** | **COMPLETE (Local Sim)** | `AerSimulator`-based simulated integration through local `httpx.MockTransport` QCG envelope (NOT live QCG server or IBM hardware); clean exit code **`0`** (`WinError 32` resolved in `replay_store.py`). Frontend handoff delivered (no UI edits). |
+| **Gate F** | **COMPLETE (Honest)** | All 13/13 `TANISHKA_*.md` deliverables updated; review-corrected 27-scenario acceptance matrix: **22 `PASS`**, **0 `FAIL`**, **5 `DEPENDENCY-BLOCKED`** (including #27 pending Ishan formal security review `DEP-11`). |
 
 ---
 
