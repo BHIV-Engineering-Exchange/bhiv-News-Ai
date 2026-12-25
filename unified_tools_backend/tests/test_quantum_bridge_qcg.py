@@ -24,6 +24,14 @@ from runtime.output_store import OutputStore
 from runtime.replay_store import ReplayStore
 
 
+PUBLIC_CLASSIFICATION = {
+    "route": "samachar",
+    "sensitivity_level": "public",
+    "is_sensitive": False,
+    "truth_level": 2,
+}
+
+
 def _make_token(
     *,
     is_guest: bool = False,
@@ -50,6 +58,18 @@ def _sample_signals():
     ]
 
 
+def _store_public_source(output_store: OutputStore, trace_id: str = "SAM-CLASSICAL-01") -> dict:
+    return output_store.write_result(
+        {
+            "trace_id": trace_id,
+            "classification": dict(PUBLIC_CLASSIFICATION),
+            "summary": "Public maritime logistics report",
+        },
+        execution_id=f"exec-{trace_id}",
+        input_fingerprint=f"sha256:{trace_id}",
+    )
+
+
 @pytest.fixture(autouse=True)
 def _isolated_stores(tmp_path, monkeypatch):
     monkeypatch.setenv("REPLAY_STORE_PATH", str(tmp_path / "replay_store.json"))
@@ -74,6 +94,7 @@ def test_eligibility_gate_classical_first_rules(monkeypatch):
     req = QuantumBridgeRequest(
         workload_type="SAMACHAR_SIGNAL_RANKING",
         signals=_sample_signals(),
+        classification=dict(PUBLIC_CLASSIFICATION),
     )
     ok = EligibilityGate.evaluate(req)
     assert ok.eligible is True
@@ -86,9 +107,7 @@ def test_eligibility_gate_classical_first_rules(monkeypatch):
     assert unsupported.eligible is False
     assert unsupported.stay_on_classical_path is True
 
-    oversized_signals = [
-        SignalInput(signal_id=f"SIG-{i}", weight=0.5) for i in range(5)
-    ]
+    oversized_signals = [SignalInput(signal_id=f"SIG-{i}", weight=0.5) for i in range(5)]
     oversized = EligibilityGate.evaluate(
         QuantumBridgeRequest(workload_type="SAMACHAR_SIGNAL_RANKING", signals=oversized_signals)
     )
@@ -107,6 +126,7 @@ def test_translator_produces_deterministic_openqasm3():
         signals=_sample_signals(),
         correlations=[SignalCorrelation(source_index=0, target_index=1, coupling=0.6)],
         shots=1024,
+        classification=dict(PUBLIC_CLASSIFICATION),
     )
     first = WorkloadTranslator.translate(req)
     second = WorkloadTranslator.translate(req)
@@ -128,6 +148,8 @@ def test_translator_produces_deterministic_openqasm3():
 
 def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
     seen_calls = []
+    output_store = OutputStore(str(tmp_path / "output"))
+    src_manifest = _store_public_source(output_store, "SAM-CLASSICAL-01")
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_calls.append((request.method, request.url.path))
@@ -152,23 +174,20 @@ def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
             assert body["problem_size"] == 3
             assert body["shots"] == 1024
             assert body["target_backend"] == "aer_simulator"
-            assert body["is_qubo_compatible"] is True
-            assert body["requires_entanglement"] is True
-            assert body["requires_live_hardware"] is False
-            assert body["classical_fallback_acceptable"] is True
-            assert body["workload"]["workload_id"].startswith("SAM-QBG-")
-            assert body["workload"]["shots"] == 1024
+            assert body["parent_trace_id"].startswith("SAM-QBG-")
+            assert body["workload"]["trace_id"] == body["parent_trace_id"]
+            # Real QCG /hybrid/submit invariant: invocation_id == evidence.trace_id
             return httpx.Response(
                 200,
                 json={
-                    "invocation_id": "qcg-inv-001",
+                    "invocation_id": "qcg-trace-001",
                     "status": "SUCCESS",
-                    "trust_method": "MERKLE_ECDSA_V1",
+                    "trust_method": "CLASSICAL",
                     "response": {
                         "classification": "QUANTUM_SIMULATED",
                         "execution_path": "SIMULATED",
                         "provider_id": "aer",
-                        "confidence": 0.94,
+                        "parent_trace_id": body["parent_trace_id"],
                         "result_hash": "sha256:qcg-result-abc",
                         "orchestrator_result": {
                             "classified_result": {
@@ -180,6 +199,7 @@ def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
                     },
                     "evidence": {
                         "trace_id": "qcg-trace-001",
+                        "parent_trace_id": body["parent_trace_id"],
                         "merkle_root": "0xmerkle123",
                         "evidence_chain_head": "0xhead456",
                     },
@@ -199,12 +219,13 @@ def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
 
     mock_http = httpx.Client(transport=httpx.MockTransport(handler))
     qcg_client = QCGClient(base_url="https://qsutra.blackholeinfiverse.com", http_client=mock_http)
-    service = QuantumBridgeService(qcg_client=qcg_client, output_store=OutputStore(str(tmp_path / "output")))
+    service = QuantumBridgeService(qcg_client=qcg_client, output_store=output_store)
 
     req = QuantumBridgeRequest(
         workload_type="SAMACHAR_SIGNAL_RANKING",
         signals=_sample_signals(),
         source_trace_id="SAM-CLASSICAL-01",
+        classification=dict(PUBLIC_CLASSIFICATION),
     )
     result = service.execute(req)
 
@@ -214,22 +235,29 @@ def test_end_to_end_qcg_execution_certificate_and_persistence(tmp_path):
         ("POST", "/hybrid/submit"),
         ("GET", "/evidence/certificate/qcg-trace-001"),
     ]
-    assert result["bridge_status"] == "QUANTUM_EXECUTED"
-    assert result["qcg"]["invocation_id"] == "qcg-inv-001"
+    assert result["bridge_status"] == "COMPLETED_SIMULATED"
+    assert result["execution_state"] == "COMPLETED_SIMULATED"
+    assert result["lifecycle_state"] == "COMPLETED"
+    assert result["qcg"]["invocation_id"] == "qcg-trace-001"
     assert result["qcg"]["classification"] == "QUANTUM_SIMULATED"
     assert result["qcg"]["execution_path"] == "SIMULATED"
-    assert result["qcg"]["provider_id"] == "aer"
     assert result["qcg"]["is_simulator"] is True
+    assert result["qcg"]["is_live_hardware"] is False
     assert result["qcg"]["physical_qpu_execution_verified"] is False
     assert result["qcg"]["counts"] == {"110": 612, "100": 412}
-    assert result["evidence"]["trace_id"] == "qcg-trace-001"
-    assert result["evidence"]["merkle_root"] == "0xmerkle123"
-    assert result["evidence"]["evidence_chain_head"] == "0xhead456"
+    assert result["trace_correlation_verified"] is True
+    assert result["parent_trace_correlation"] == "VERIFIED"
     assert result["evidence"]["certificate_fetched"] is True
-    assert result["evidence"]["certificate"]["signature"] == "ecdsa:sig-xyz"
+    assert result["evidence"]["certificate_key_pinning_verified"] is False
+    assert result["decoded_result"] is not None
+    assert result["decoded_result"]["bit_order_correction"] == "reversed_qiskit_little_endian"
+
+    # Original classical record untouched (NEW-04)
+    _, still_manifest = output_store.read_by_trace_id("SAM-CLASSICAL-01")
+    assert still_manifest["output_sha256"] == src_manifest["output_sha256"]
 
     # OutputStore persistence check
-    stored_result, stored_manifest = OutputStore(str(tmp_path / "output")).read_by_trace_id(result["trace_id"])
+    stored_result, stored_manifest = output_store.read_by_trace_id(result["trace_id"])
     assert stored_manifest["trace_id"] == result["trace_id"]
     assert stored_result["evidence"]["certificate"]["signature"] == "ecdsa:sig-xyz"
 
@@ -260,6 +288,7 @@ def test_validation_422_fails_closed():
                 workload_type="EXPLICIT_OPENQASM",
                 qasm_payload="OPENQASM 3.0;\nqubit[2] q;\ninvalid_gate q[0];\nmeasure q;",
                 num_qubits=2,
+                classification=dict(PUBLIC_CLASSIFICATION),
             )
         )
 
@@ -284,6 +313,7 @@ def test_requires_live_hardware_blocks_when_no_ibm_qpu():
                 signals=_sample_signals(),
                 requires_live_hardware=True,
                 classical_fallback_acceptable=True,
+                classification=dict(PUBLIC_CLASSIFICATION),
             )
         )
 
@@ -303,12 +333,12 @@ def test_timeout_triggers_honest_classical_fallback_and_never_fabricates_counts(
         correlations=[SignalCorrelation(source_index=0, target_index=1, coupling=0.5)],
         requires_live_hardware=False,
         classical_fallback_acceptable=True,
+        classification=dict(PUBLIC_CLASSIFICATION),
     )
     result = service.execute(req)
 
     assert result["bridge_status"] == "CLASSICAL_FALLBACK"
-    assert result["qcg"]["classification"] == "CLASSICAL_FALLBACK"
-    assert result["qcg"]["execution_path"] == "CLASSICAL_FALLBACK"
+    assert result["execution_state"] == "CLASSICAL_FALLBACK"
     assert result["qcg"]["counts"] is None
     assert result["qcg"]["physical_qpu_execution_verified"] is False
     assert result["classical_result"]["optimal_bitstring"] == "111"
@@ -361,6 +391,7 @@ def test_http_endpoints_enforce_bhiv_auth_and_keep_classical_samachar_working(mo
         json={
             "workload_type": "SAMACHAR_SIGNAL_RANKING",
             "signals": [s.model_dump() for s in _sample_signals()],
+            "classification": dict(PUBLIC_CLASSIFICATION),
         },
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -369,13 +400,21 @@ def test_http_endpoints_enforce_bhiv_auth_and_keep_classical_samachar_working(mo
     assert body["bridge_status"] == "CLASSICAL_FALLBACK"
     assert body["qcg"]["counts"] is None
 
-    # Retrieval endpoint returns persisted fallback trace from OutputStore
+    # Retrieval & new status endpoints return persisted fallback trace
     fetch_res = client.get(
         f"/api/v1/quantum/bridge/{body['trace_id']}",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert fetch_res.status_code == 200
     assert fetch_res.json()["result"]["trace_id"] == body["trace_id"]
+
+    status_res = client.get(
+        f"/api/v1/quantum/bridge/{body['trace_id']}/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert status_res.status_code == 200
+    assert status_res.json()["execution_state"] == "CLASSICAL_FALLBACK"
+    assert status_res.json()["lifecycle_state"] == "COMPLETED"
 
     # Classical manual intelligence still works identically when QCG is disabled/unreachable
     monkeypatch.setenv("QCG_ENABLE_QUANTUM_BRIDGE", "false")
@@ -408,11 +447,7 @@ def test_qcg_503_json_blocked_returns_explicit_blocked_status(monkeypatch, fallb
                     "error": blocked_reason,
                     "response": {
                         "execution_path": "BLOCKED",
-                        "orchestrator_result": {
-                            "classified_result": {
-                                "blocked_reason": blocked_reason,
-                            }
-                        },
+                        "orchestrator_result": {"classified_result": {"blocked_reason": blocked_reason}},
                     },
                 },
             )
@@ -436,6 +471,7 @@ def test_qcg_503_json_blocked_returns_explicit_blocked_status(monkeypatch, fallb
             "signals": [s.model_dump() for s in _sample_signals()],
             "requires_live_hardware": False,
             "classical_fallback_acceptable": fallback_acceptable,
+            "classification": dict(PUBLIC_CLASSIFICATION),
         },
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -471,6 +507,7 @@ def test_non_json_503_outage_triggers_classical_fallback():
             signals=_sample_signals(),
             requires_live_hardware=False,
             classical_fallback_acceptable=True,
+            classification=dict(PUBLIC_CLASSIFICATION),
         )
     )
     assert result["bridge_status"] == "CLASSICAL_FALLBACK"

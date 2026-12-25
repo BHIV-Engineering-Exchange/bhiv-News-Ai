@@ -1,3 +1,4 @@
+from contextlib import closing
 import copy
 from datetime import datetime, timezone
 import json
@@ -148,7 +149,7 @@ class ReplayStore:
                 return copy.deepcopy(record) if record is not None else None
 
             scope_key = cls._encode_scope(scope)
-            with cls._connect() as conn:
+            with closing(cls._connect()) as conn:
                 row = conn.execute(
                     """
                     SELECT input_fingerprint, trace_id, input_type, schema_version, created_at, result_json
@@ -214,7 +215,7 @@ class ReplayStore:
 
             scope_key = cls._encode_scope(scope)
             result_json = json.dumps(result_snapshot, ensure_ascii=False, separators=(",", ":"))
-            with cls._connect() as conn:
+            with closing(cls._connect()) as conn:
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO replay_records (
@@ -250,7 +251,7 @@ class ReplayStore:
                 cls._ensure_loaded_locked()
                 return len(cls._records)
 
-            with cls._connect() as conn:
+            with closing(cls._connect()) as conn:
                 row = conn.execute("SELECT COUNT(*) FROM replay_records").fetchone()
                 return int(row[0]) if row else 0
 
@@ -269,6 +270,6 @@ class ReplayStore:
                         pass
                 return
 
-            with cls._connect() as conn:
+            with closing(cls._connect()) as conn:
                 conn.execute("DELETE FROM replay_records")
                 conn.commit()

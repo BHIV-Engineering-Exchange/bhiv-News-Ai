@@ -1,70 +1,31 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from quantum_bridge.formulation import solve_maxcut_baseline, solve_signal_ranking_exact
 from quantum_bridge.models import (
     BRIDGE_SCHEMA_VERSION,
+    CONTRACT_VERSION,
+    ExecutionState,
+    LEGACY_MAXCUT_WORKLOAD_TYPE,
+    LifecycleState,
+    PILOT_WORKLOAD_TYPE,
     QuantumBridgeRequest,
     TranslatedWorkload,
 )
 
 
 def _score_signals_exact(request: QuantumBridgeRequest) -> Dict[str, Any]:
-    signals = request.signals or []
-    correlations = request.correlations or []
-    n = len(signals)
-    if n == 0:
-        return {
-            "ranked_signals": [],
-            "optimal_bitstring": None,
-            "optimal_score": None,
-            "selected_signal_ids": [],
-        }
-
-    ranked = sorted(
-        (
-            {
-                "index": idx,
-                "signal_id": sig.signal_id,
-                "label": sig.label,
-                "weight": float(sig.weight),
-            }
-            for idx, sig in enumerate(signals)
-        ),
-        key=lambda item: (-item["weight"], item["signal_id"]),
+    """Exact signal-ranking scorer (fixes NEW-09 by allowing empty selection)."""
+    return solve_signal_ranking_exact(
+        signals=request.signals or [],
+        correlations=request.correlations or [],
+        allow_empty=True,
     )
-
-    best_score = float("-inf")
-    best_mask = 0
-    for mask in range(1, 1 << n):
-        score = sum(
-            float(signals[idx].weight)
-            for idx in range(n)
-            if (mask >> idx) & 1
-        )
-        for corr in correlations:
-            if ((mask >> corr.source_index) & 1) and ((mask >> corr.target_index) & 1):
-                score += float(corr.coupling)
-        if score > best_score:
-            best_score = score
-            best_mask = mask
-
-    bitstring = "".join("1" if ((best_mask >> (n - 1 - idx)) & 1) else "0" for idx in range(n))
-    selected_ids = [
-        signals[idx].signal_id
-        for idx in range(n)
-        if (best_mask >> idx) & 1
-    ]
-    return {
-        "ranked_signals": ranked,
-        "optimal_bitstring": bitstring,
-        "optimal_score": round(best_score, 6),
-        "selected_signal_ids": selected_ids,
-    }
 
 
 class ClassicalFallbackRunner:
     """
-    Deterministic classical fallback for Samachar Quantum Bridge v1.
+    Deterministic classical fallback for Samachar Quantum Bridge.
 
     Explicitly marks output as CLASSICAL_FALLBACK and never fabricates
     quantum measurement counts.
@@ -80,17 +41,54 @@ class ClassicalFallbackRunner:
         reason: str,
         translated: Optional[TranslatedWorkload] = None,
         eligible: bool = True,
+        classification_metadata: Optional[Dict[str, Any]] = None,
+        classical_baseline: Optional[Dict[str, Any]] = None,
+        qcg_trace_id: Optional[str] = None,
+        trace_correlation_verified: bool = False,
+        parent_trace_correlation: str = "NOT_APPLICABLE",
+        formulation_metadata: Optional[Dict[str, Any]] = None,
+        lifecycle_history: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        classical_result = _score_signals_exact(request)
+        if classical_baseline is not None:
+            classical_result = dict(classical_baseline)
+        elif request.workload_type in {PILOT_WORKLOAD_TYPE, LEGACY_MAXCUT_WORKLOAD_TYPE} and request.num_nodes and request.edges:
+            classical_result = solve_maxcut_baseline(
+                num_nodes=request.num_nodes,
+                edges=request.edges,
+                require_non_trivial_partition=request.require_non_trivial_partition,
+                anchor_constraints=request.anchor_constraints,
+            )
+        else:
+            classical_result = _score_signals_exact(request)
+
+        public_classification = classification_metadata or {
+            "route": "samachar",
+            "sensitivity_level": "public",
+            "is_sensitive": False,
+        }
+        resolved_history = list(lifecycle_history or [
+            LifecycleState.SUBMITTED.value,
+            LifecycleState.COMPLETED.value,
+        ])
+
         return {
             "schema_version": BRIDGE_SCHEMA_VERSION,
             "bridge_schema_version": BRIDGE_SCHEMA_VERSION,
+            "contract_version": CONTRACT_VERSION,
             "trace_id": samachar_trace_id,
             "execution_id": execution_id,
             "source_trace_id": request.source_trace_id,
+            "parent_trace_id": samachar_trace_id,
+            "qcg_trace_id": qcg_trace_id,
+            "trace_correlation_verified": trace_correlation_verified,
+            "parent_trace_correlation": parent_trace_correlation,
             "input_fingerprint": input_fingerprint,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "bridge_status": "CLASSICAL_FALLBACK",
+            "classification": public_classification,
+            "bridge_status": ExecutionState.CLASSICAL_FALLBACK.value,
+            "execution_state": ExecutionState.CLASSICAL_FALLBACK.value,
+            "lifecycle_state": LifecycleState.COMPLETED.value,
+            "lifecycle_history": resolved_history,
             "classical_first_preserved": True,
             "eligible": eligible,
             "fallback_reason": reason,
@@ -101,26 +99,31 @@ class ClassicalFallbackRunner:
             "shots": translated.shots if translated else request.shots,
             "qasm_payload": translated.qasm_payload if translated else None,
             "parameter_metadata": translated.parameter_metadata if translated else {},
+            "formulation": formulation_metadata,
+            "classical_baseline": classical_result,
             "classical_result": classical_result,
+            "decoded_result": None,
             "qcg": {
-                "invocation_id": None,
-                "status": "CLASSICAL_FALLBACK",
+                "invocation_id": qcg_trace_id,
+                "status": ExecutionState.CLASSICAL_FALLBACK.value,
                 "trust_method": "CLASSICAL_EXACT_SCORING",
-                "classification": "CLASSICAL_FALLBACK",
-                "execution_path": "CLASSICAL_FALLBACK",
+                "classification": ExecutionState.CLASSICAL_FALLBACK.value,
+                "execution_path": ExecutionState.CLASSICAL_FALLBACK.value,
                 "provider_id": "samachar_classical_fallback",
-                "confidence": 1.0 if classical_result["ranked_signals"] else None,
+                "confidence": None,
                 "result_hash": None,
                 "counts": None,
                 "is_simulator": False,
+                "is_live_hardware": False,
                 "physical_qpu_execution_verified": False,
             },
             "evidence": {
-                "trace_id": samachar_trace_id,
+                "trace_id": qcg_trace_id or samachar_trace_id,
                 "merkle_root": None,
                 "evidence_chain_head": None,
                 "certificate_fetched": False,
                 "certificate_error": reason,
+                "certificate_key_pinning_verified": False,
                 "certificate": None,
             },
             "replay": {

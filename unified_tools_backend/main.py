@@ -7648,17 +7648,14 @@ async def get_quantum_bridge_result(trace_id: str):
         )
     try:
         result, manifest = OutputStore().read_by_trace_id(clean_trace_id)
-        if isinstance(result, dict) and (
+        if not isinstance(result, dict) or (
             result.get("boundary") == "guptachar"
             or result.get("route") == "guptachar"
             or (
-                isinstance(result.get("classification"), dict)
-                and (
-                    result["classification"].get("route") == "guptachar"
-                    or result["classification"].get("sensitivity_level") == "restricted"
-                    or result["classification"].get("is_sensitive") is True
-                )
+                "classification" not in result
+                and result.get("bridge_status") not in ("CLASSICAL_FALLBACK", "CLASSICAL_ONLY")
             )
+            or is_public_retrieval_blocked(result, clean_trace_id)
         ):
             return _governed_error_response(
                 trace_id=clean_trace_id,
@@ -7674,6 +7671,73 @@ async def get_quantum_bridge_result(trace_id: str):
             "trace_id": clean_trace_id,
             "manifest": manifest,
             "result": result,
+        }
+    except OutputNotFoundError as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=404,
+            error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Lookup",
+            source_type="quantum_bridge",
+        )
+    except (OutputIntegrityError, OutputStoreError) as exc:
+        return _governed_error_response(
+            trace_id=clean_trace_id or "UNKNOWN",
+            status_code=500,
+            error_code="QUANTUM_BRIDGE_INTEGRITY_ERROR",
+            message=str(exc),
+            stage="quantum_retrieval",
+            failed_step="OutputStore Integrity Verification",
+            source_type="quantum_bridge",
+        )
+
+
+@app.get("/api/v1/quantum/bridge/{trace_id}/status", dependencies=[Depends(require_read_access)])
+async def get_quantum_bridge_status(trace_id: str):
+    """
+    Return canonical lifecycle/execution status and correlation IDs for a
+    persisted Quantum Bridge execution (WP-07 frontend readiness contract).
+    """
+    clean_trace_id = (trace_id or "").strip()
+    if clean_trace_id.upper().startswith("GUP-"):
+        return _governed_error_response(
+            trace_id=clean_trace_id,
+            status_code=404,
+            error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+            message="Restricted record is not accessible via public Quantum Bridge status",
+            stage="quantum_retrieval",
+            failed_step="Guptachar Boundary Check",
+            source_type="quantum_bridge",
+        )
+    try:
+        result, manifest = OutputStore().read_by_trace_id(clean_trace_id)
+        if not isinstance(result, dict) or (
+            result.get("boundary") == "guptachar"
+            or result.get("route") == "guptachar"
+            or is_public_retrieval_blocked(result, clean_trace_id)
+        ):
+            return _governed_error_response(
+                trace_id=clean_trace_id,
+                status_code=404,
+                error_code="QUANTUM_BRIDGE_RESULT_NOT_FOUND",
+                message="Restricted record is not accessible via public Quantum Bridge status",
+                stage="quantum_retrieval",
+                failed_step="Guptachar Boundary Check",
+                source_type="quantum_bridge",
+            )
+        qcg = result.get("qcg") if isinstance(result.get("qcg"), dict) else {}
+        return {
+            "trace_id": clean_trace_id,
+            "source_trace_id": result.get("source_trace_id"),
+            "parent_trace_id": result.get("parent_trace_id"),
+            "qcg_trace_id": result.get("qcg_trace_id") or qcg.get("invocation_id"),
+            "lifecycle_state": result.get("lifecycle_state", "COMPLETED"),
+            "execution_state": result.get("execution_state") or result.get("bridge_status"),
+            "is_simulator": bool(qcg.get("is_simulator", False)),
+            "is_live_hardware": bool(qcg.get("is_live_hardware", False)),
+            "updated_at": manifest.get("created_at") or result.get("created_at"),
         }
     except OutputNotFoundError as exc:
         return _governed_error_response(

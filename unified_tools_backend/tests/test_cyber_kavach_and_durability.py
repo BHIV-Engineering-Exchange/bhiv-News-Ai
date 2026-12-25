@@ -176,14 +176,16 @@ def test_quantum_bridge_bucket_persistence_and_honest_failure(tmp_path, monkeypa
         allow_classical_fallback=True,
     )
 
-    with patch("runtime.quantum_bridge_client.requests.post", side_effect=OSError("qcg down")):
+    from quantum_bridge.qcg_client import QCGUnavailableError
+
+    with patch("quantum_bridge.qcg_client.QCGClient.submit_hybrid", side_effect=QCGUnavailableError("qcg down")):
         code, body = execute_quantum_bridge(req)
     assert code == 200
     assert body["bucket_status"] == "LOCAL_ONLY"
     assert "bucket_artifact_id" not in body
 
     monkeypatch.setenv("BUCKET_URL", "http://bucket.local:8001")
-    with patch("runtime.quantum_bridge_client.requests.post", side_effect=OSError("qcg down")), patch(
+    with patch("quantum_bridge.qcg_client.QCGClient.submit_hybrid", side_effect=QCGUnavailableError("qcg down")), patch(
         "analysis.bucket_client.BucketClient.store_artifact",
         return_value={"artifact_id": "bkt-art-123", "hash": "sha256:abc"},
     ):
@@ -193,7 +195,7 @@ def test_quantum_bridge_bucket_persistence_and_honest_failure(tmp_path, monkeypa
     assert body2["bucket_artifact_id"] == "bkt-art-123"
     assert body2["bucket_hash"] == "sha256:abc"
 
-    with patch("runtime.quantum_bridge_client.requests.post", side_effect=OSError("qcg down")), patch(
+    with patch("quantum_bridge.qcg_client.QCGClient.submit_hybrid", side_effect=QCGUnavailableError("qcg down")), patch(
         "analysis.bucket_client.BucketClient.store_artifact",
         side_effect=RuntimeError("bucket offline"),
     ):
