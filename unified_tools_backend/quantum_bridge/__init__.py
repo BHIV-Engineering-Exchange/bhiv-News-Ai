@@ -1,8 +1,30 @@
-from quantum_bridge.eligibility import EligibilityGate, is_quantum_bridge_enabled
+from quantum_bridge.decoder import decode_quantum_counts
+from quantum_bridge.eligibility import (
+    EligibilityGate,
+    is_quantum_bridge_enabled,
+    validate_public_export_boundary,
+)
 from quantum_bridge.fallback import ClassicalFallbackRunner
+from quantum_bridge.formulation import (
+    FormulationError,
+    build_maxcut_objective,
+    build_partition_constraint,
+    build_qubo_dict,
+    formulate_claim_conflict_graph,
+    interpret_conflict_partition,
+    solve_maxcut_baseline,
+    solve_signal_ranking_exact,
+)
+from quantum_bridge.live_verifier import validate_counts_dict, verify_live_hardware_response
 from quantum_bridge.models import (
     BRIDGE_SCHEMA_VERSION,
+    CONTRACT_VERSION,
+    DEFAULT_WORKLOAD_TYPE,
+    LEGACY_MAXCUT_WORKLOAD_TYPE,
+    PILOT_WORKLOAD_TYPE,
     EligibilityResult,
+    ExecutionState,
+    LifecycleState,
     QuantumBridgeRequest,
     SignalCorrelation,
     SignalInput,
@@ -11,21 +33,33 @@ from quantum_bridge.models import (
     normalize_qcg_response,
 )
 from quantum_bridge.qcg_client import (
+    QCGAuthError,
     QCGClient,
+    QCGContractError,
     QCGError,
     QCGHardwareBlockedError,
     QCGUnavailableError,
     QCGValidationError,
+    validate_qcg_response_envelope,
 )
 from quantum_bridge.service import QuantumBridgeService
 from quantum_bridge.translator import TranslationError, WorkloadTranslator
 
 __all__ = [
     "BRIDGE_SCHEMA_VERSION",
+    "CONTRACT_VERSION",
     "ClassicalFallbackRunner",
+    "DEFAULT_WORKLOAD_TYPE",
     "EligibilityGate",
     "EligibilityResult",
+    "ExecutionState",
+    "FormulationError",
+    "LEGACY_MAXCUT_WORKLOAD_TYPE",
+    "LifecycleState",
+    "PILOT_WORKLOAD_TYPE",
+    "QCGAuthError",
     "QCGClient",
+    "QCGContractError",
     "QCGError",
     "QCGHardwareBlockedError",
     "QCGUnavailableError",
@@ -37,7 +71,19 @@ __all__ = [
     "TranslatedWorkload",
     "TranslationError",
     "WorkloadTranslator",
+    "build_maxcut_objective",
+    "build_partition_constraint",
+    "build_qubo_dict",
+    "decode_quantum_counts",
     "extract_counts",
+    "formulate_claim_conflict_graph",
+    "interpret_conflict_partition",
     "is_quantum_bridge_enabled",
     "normalize_qcg_response",
+    "solve_maxcut_baseline",
+    "solve_signal_ranking_exact",
+    "validate_counts_dict",
+    "validate_public_export_boundary",
+    "validate_qcg_response_envelope",
+    "verify_live_hardware_response",
 ]
