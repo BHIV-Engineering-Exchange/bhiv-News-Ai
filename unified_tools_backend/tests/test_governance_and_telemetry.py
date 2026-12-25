@@ -229,3 +229,87 @@ def test_patched_live_feed_and_quantum_bridge_block_restricted_records(isolated_
     )
     assert qb_nested.status_code == 403
     assert qb_nested.json()["error"]["code"] == "QUANTUM_BRIDGE_RESTRICTED_BLOCKED"
+
+
+def test_guptachar_set_b_enforces_rs256_and_writes_audit_log(isolated_runtime, monkeypatch):
+    import json
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    client, _, tmp_path = isolated_runtime
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+
+    monkeypatch.setenv("GUPTACHAR_JWT_PUBLIC_KEY", public_pem)
+    monkeypatch.setenv("GUPTACHAR_JWT_ISSUER", "https://auth.bhiv.test")
+    monkeypatch.setenv("GUPTACHAR_JWT_AUDIENCE", "guptachar-api")
+
+    now = datetime.now(timezone.utc)
+    valid_rs256 = jwt.encode(
+        {
+            "sub": "gup-rs256-analyst",
+            "iss": "https://auth.bhiv.test",
+            "aud": "guptachar-api",
+            "permissions": ["guptachar:ingest", "guptachar:query", "guptachar:retrieve"],
+            "iat": now,
+            "exp": now + timedelta(minutes=10),
+        },
+        private_key,
+        algorithm="RS256",
+    )
+    wrong_aud_rs256 = jwt.encode(
+        {
+            "sub": "gup-rs256-analyst",
+            "iss": "https://auth.bhiv.test",
+            "aud": "wrong-audience",
+            "permissions": ["guptachar:ingest"],
+            "iat": now,
+            "exp": now + timedelta(minutes=10),
+        },
+        private_key,
+        algorithm="RS256",
+    )
+    hs256_only = _make_token(roles=["guptachar_analyst"])
+
+    # 1. Anonymous -> 401
+    assert client.post("/api/v1/guptachar/truth-query", json={}).status_code == 401
+
+    # 2. HS256 token rejected when RS256 is configured -> 403
+    assert client.post(
+        "/api/v1/guptachar/truth-ingest",
+        json={"summary": "Test restricted", "geo": "Sector 7"},
+        headers={"Authorization": f"Bearer {hs256_only}"},
+    ).status_code == 403
+
+    # 3. Wrong audience RS256 rejected -> 403
+    assert client.post(
+        "/api/v1/guptachar/truth-ingest",
+        json={"summary": "Test restricted", "geo": "Sector 7"},
+        headers={"Authorization": f"Bearer {wrong_aud_rs256}"},
+    ).status_code == 403
+
+    # 4. Valid RS256 succeeds and records metadata-only audit events
+    ok = client.post(
+        "/api/v1/guptachar/truth-ingest",
+        json={"summary": "Sensitive RS256 test", "geo": "Arabian Sea"},
+        headers={"Authorization": f"Bearer {valid_rs256}"},
+    )
+    assert ok.status_code == 200
+    trace_id = ok.json()["trace_id"]
+
+    audit_path = tmp_path / "public_output" / "guptachar_audit.jsonl"
+    assert audit_path.is_file()
+    events = [json.loads(line) for line in audit_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert any(e["outcome"] == "DENIED_401" and e["action"] == "governed_guptachar:query" for e in events)
+    assert any(e["outcome"] == "DENIED_403" and e["action"] == "governed_guptachar:ingest" for e in events)
+    assert any(
+        e["outcome"] == "ALLOWED"
+        and e["action"] == "governed_guptachar:ingest"
+        and e["trace_id"] == trace_id
+        and "Sensitive RS256 test" not in json.dumps(e)
+        for e in events
+    )
+

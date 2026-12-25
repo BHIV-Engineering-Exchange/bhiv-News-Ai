@@ -18,12 +18,15 @@ const nextConfig = {
   compress: true,
 
   async rewrites() {
+    const backendBase = (
+      process.env.BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      'https://news-ai-1l4d.onrender.com'
+    ).replace(/\/$/, '')
     return [
       {
         source: '/api/:path*',
-        destination: process.env.NEXT_PUBLIC_API_URL
-          ? `${process.env.NEXT_PUBLIC_API_URL}/api/:path*`
-          : 'https://news-ai-1l4d.onrender.com/api/:path*',
+        destination: `${backendBase}/api/:path*`,
       },
     ]
   },

@@ -191,6 +191,7 @@ def _get_allowed_origins() -> List[str]:
         "http://127.0.0.1:3002",
         "http://127.0.0.1:5173",
         "https://samachar.blackholeinfiverse.com",
+        "https://pravesh.blackholeinfiverse.com",
         "https://auth.blackholeinfiverse.com",
         "https://blackhole-infiverse-frontend.vercel.app",
         "https://news-ai-frontend.vercel.app",
@@ -238,8 +239,11 @@ async def _background_feed_refresh_loop():
 
 
 async def startup_db():
-    """Initialize database connection and start background feed refresh at app startup."""
+    """Initialize database connection, validate production security config, and start background feed refresh."""
     global _feed_refresh_task
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+        if not (os.getenv("JWT_SECRET") or os.getenv("JWT_SECRET_KEY") or "").strip():
+            raise RuntimeError("JWT_SECRET must be configured when ENVIRONMENT=production")
     from database import init_db, is_db_ready
     from news_feed.rss_service import SamacharNewsFeedService
     try:
@@ -6514,7 +6518,34 @@ async def ingest_image_intelligence(
         )
 
     try:
-        image_bytes = await image.read()
+        chunks = []
+        total_bytes = 0
+        chunk_size = 256 * 1024
+        while True:
+            chunk = await image.read(chunk_size)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_IMAGE_BYTES:
+                _log_ingestion_failure(
+                    endpoint="/api/v1/intelligence/image",
+                    request_id=request_id,
+                    input_type="image",
+                    trace_id=request_trace_id,
+                    validation_result="failed",
+                    processing_time_ms=int((time.perf_counter() - started_at) * 1000),
+                )
+                return _governed_error_response(
+                    trace_id=request_trace_id,
+                    status_code=413,
+                    error_code="IMAGE_TOO_LARGE",
+                    message=f"Image size exceeds {MAX_IMAGE_BYTES // (1024 * 1024)}MB limit.",
+                    stage="image_ingestion",
+                    failed_step="Size Validation",
+                    source_type="image",
+                )
+            chunks.append(chunk)
+        image_bytes = b"".join(chunks)
 
         if not image_bytes:
             _log_ingestion_failure(
@@ -6984,6 +7015,21 @@ def health():
             "database": db_status,
         },
     }
+
+
+@app.get("/ready")
+def readiness():
+    from database import get_db_status
+
+    db_status = get_db_status()
+    payload = {
+        "status": "ready" if db_status["connected"] else "not_ready",
+        "timestamp": datetime.now().isoformat(),
+        "services": {"database": db_status},
+    }
+    if not db_status["connected"]:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 upload_router = APIRouter(route_class=BoundedUploadRoute)
 
@@ -8023,18 +8069,29 @@ async def query_samachar_public(request: SamacharQueryRequest):
     return result
 
 
+from runtime.guptachar_boundary import (
+    append_guptachar_audit_event,
+    is_public_retrieval_blocked,
+    require_governed_guptachar_access,
+)
+
+
 @app.post("/api/v1/guptachar/truth-ingest")
 async def ingest_guptachar_sensitive(
     request: GuptacharIngestRequest,
-    user: Dict[str, Any] = Depends(require_guptachar_clearance),
+    http_request: Request,
+    user: Dict[str, Any] = Depends(
+        require_governed_guptachar_access("guptachar:ingest", require_guptachar_clearance)
+    ),
 ):
     """
     Sensitive/strategic TruthIntelligence-enriched Guptachar ingestion endpoint.
-    Requires BHIV Auth clearance role and persists into isolated Guptachar storage.
+    Enforces RS256 Guptachar issuer/audience + permission when configured, or BHIV Auth clearance,
+    and records metadata-only audit events.
     """
     service = GuptacharGovernanceService()
     try:
-        return service.ingest_sensitive(
+        result = service.ingest_sensitive(
             summary=request.summary,
             geo=request.geo,
             signal_type=request.signal_type,
@@ -8046,14 +8103,29 @@ async def ingest_guptachar_sensitive(
             event_id=request.event_id,
             actor_user=user,
         )
+        append_guptachar_audit_event(
+            actor=str(user.get("sub") or user.get("user_id") or "guptachar_actor"),
+            role=str(user.get("role") or "guptachar"),
+            action="governed_guptachar:ingest",
+            outcome="ALLOWED",
+            trace_id=str(result.get("trace_id") or ""),
+            request_id=getattr(http_request.state, "request_id", ""),
+        )
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/guptachar/truth-query", dependencies=[Depends(require_guptachar_clearance)])
-async def query_guptachar_sensitive(request: SamacharQueryRequest):
+@app.post("/api/v1/guptachar/truth-query")
+async def query_guptachar_sensitive(
+    request: SamacharQueryRequest,
+    http_request: Request,
+    user: Dict[str, Any] = Depends(
+        require_governed_guptachar_access("guptachar:query", require_guptachar_clearance)
+    ),
+):
     """
-    Sensitive/strategic Guptachar query endpoint (cleared roles only).
+    Sensitive/strategic Guptachar query endpoint (cleared roles / RS256 guptachar:query only).
     Reads isolated Guptachar store plus unredacted intelligence_query registry.
     """
     service = GuptacharGovernanceService()
@@ -8065,16 +8137,37 @@ async def query_guptachar_sensitive(request: SamacharQueryRequest):
     )
     result["boundary"] = "guptachar"
     result["public_only"] = False
+    append_guptachar_audit_event(
+        actor=str(user.get("sub") or user.get("user_id") or "guptachar_actor"),
+        role=str(user.get("role") or "guptachar"),
+        action="governed_guptachar:query",
+        outcome="ALLOWED",
+        request_id=getattr(http_request.state, "request_id", ""),
+    )
     return result
 
 
-@app.get("/api/v1/guptachar/records/{trace_id}", dependencies=[Depends(require_guptachar_clearance)])
-async def get_guptachar_record(trace_id: str):
-    """Retrieve an isolated Guptachar intelligence record by trace_id (cleared roles only)."""
+@app.get("/api/v1/guptachar/records/{trace_id}")
+async def get_guptachar_record(
+    trace_id: str,
+    http_request: Request,
+    user: Dict[str, Any] = Depends(
+        require_governed_guptachar_access("guptachar:retrieve", require_guptachar_clearance)
+    ),
+):
+    """Retrieve an isolated Guptachar intelligence record by trace_id (cleared roles / RS256 guptachar:retrieve only)."""
     clean_trace_id = (trace_id or "").strip()
     service = GuptacharGovernanceService()
     try:
         result, manifest = service.get_record(clean_trace_id)
+        append_guptachar_audit_event(
+            actor=str(user.get("sub") or user.get("user_id") or "guptachar_actor"),
+            role=str(user.get("role") or "guptachar"),
+            action="governed_guptachar:retrieve",
+            outcome="ALLOWED",
+            trace_id=clean_trace_id,
+            request_id=getattr(http_request.state, "request_id", ""),
+        )
         return {
             "status": "success",
             "boundary": "guptachar",
@@ -8120,9 +8213,11 @@ from runtime.guptachar_boundary import (
     is_public_retrieval_blocked,
 )
 from runtime.quantum_bridge_client import create_quantum_bridge_router
+from runtime.tantra_participant import create_tantra_router
 
 app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
 app.include_router(create_quantum_bridge_router(dependencies=[Depends(require_real_user)]))
+app.include_router(create_tantra_router(ManualIntelligenceService))
 
 
 @app.get("/api/v1/stt/health", dependencies=[Depends(require_read_access)], tags=["STT"])

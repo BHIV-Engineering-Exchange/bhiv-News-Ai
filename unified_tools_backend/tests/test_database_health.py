@@ -133,3 +133,28 @@ def test_sqlite_crud_persists_across_manager_restart(tmp_path):
     assert mgr2.delete_scraped_news("sam-db-001") is True
     assert mgr2.get_scraped_news_count() == 0
     mgr2.close()
+
+
+def test_readiness_returns_503_when_database_unavailable(monkeypatch):
+    database._db_manager = None
+    database._db_connection_error = "MongoDB unreachable"
+    monkeypatch.setattr("database.init_db", lambda: None)
+
+    with TestClient(app) as client:
+        resp = client.get("/ready")
+    assert resp.status_code == 503
+    assert resp.json()["status"] == "not_ready"
+    assert resp.json()["services"]["database"]["connected"] is False
+
+
+def test_readiness_returns_200_when_sqlite_connected(tmp_path, monkeypatch):
+    monkeypatch.delenv("MONGODB_URL", raising=False)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "ready.db"))
+    database._db_manager = None
+    database._db_connection_error = None
+
+    with TestClient(app) as client:
+        resp = client.get("/ready")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ready"
+    assert resp.json()["services"]["database"]["connected"] is True
