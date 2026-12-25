@@ -12,22 +12,64 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.0
+      - key: ENVIRONMENT
+        value: production
+      - key: ALLOWED_ORIGINS
+        value: "https://samachar.blackholeinfiverse.com,https://pravesh.blackholeinfiverse.com"
       - key: MONGODB_URL
         fromSecret: MONGODB_URL
-      - key: ENABLE_OPENAI
-        value: "0"
-      - key: ENABLE_GROK
-        value: "0"
-      - key: OLLAMA_BASE_URL
-        fromSecret: OLLAMA_BASE_URL
-      - key: OLLAMA_MODEL
-        value: "llama3.1"
-      - key: BLACKHOLE_LLM_URL
-        fromSecret: BLACKHOLE_LLM_URL
-      - key: BLACKHOLE_LLM_MODEL
-        value: "llama3.1"
+      - key: JWT_SECRET
+        fromSecret: JWT_SECRET
+      - key: BHIV_APP_KEY
+        value: samachar
+      - key: BHIV_COOKIE_NAME
+        value: blackhole_token
+      - key: BHIV_AUTH_STRICT
+        value: "true"
+      - key: SAMACHAR_ENABLE_DEMO_LOGIN
+        value: "false"
+      - key: GROQ_API_KEY
+        fromSecret: GROQ_API_KEY
+      - key: GROQ_MODEL
+        value: "openai/gpt-oss-20b"
+      - key: GEMINI_API_KEY
+        fromSecret: GEMINI_API_KEY
+      - key: GEMINI_MODEL
+        value: "gemini-flash-latest"
+      - key: FINNHUB_API_KEY
+        fromSecret: FINNHUB_API_KEY
+      - key: MARKETAUX_API_KEY
+        fromSecret: MARKETAUX_API_KEY
       - key: STT_SERVICE_URL
         value: "http://163.128.209.18:8020"
+      - key: BUCKET_URL
+        value: "http://163.128.209.18:8012"
+      - key: SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK
+        value: "false"
+      - key: QCG_BASE_URL
+        value: "https://qsutra.blackholeinfiverse.com"
+      - key: QCG_ENABLE_QUANTUM_BRIDGE
+        value: "true"
+      - key: SARATHI_JWKS_URL
+        fromSecret: SARATHI_JWKS_URL
+      - key: TANTRA_JWT_ISSUER
+        value: tantra-sarathi
+      - key: TANTRA_JWT_AUDIENCE
+        value: tantra-bridge
+      - key: TANTRA_BASE_URL
+        fromSecret: TANTRA_BASE_URL
+      - key: TANTRA_BUCKET_URL
+        fromSecret: TANTRA_BUCKET_URL
+      - key: VAJRA_BASE_URL
+        value: "https://vajra.blackholeinfiverse.com"
+      - key: VAJRA_TANTRA_SECRET
+        fromSecret: VAJRA_TANTRA_SECRET
+      - key: GUPTACHAR_JWT_ISSUER
+        fromSecret: GUPTACHAR_JWT_ISSUER
+      - key: GUPTACHAR_JWT_AUDIENCE
+        fromSecret: GUPTACHAR_JWT_AUDIENCE
+      - key: GUPTACHAR_JWT_PUBLIC_KEY
+        fromSecret: GUPTACHAR_JWT_PUBLIC_KEY
     healthCheckPath: /health
 
   # Frontend Service
@@ -45,11 +87,25 @@ services:
         value: 20.11.0
       - key: NEXT_PUBLIC_ENV
         value: production
-      - key: DATABASE_URL
-        fromSecret: DATABASE_URL
-      - key: NEXT_PUBLIC_NOOPUR_API_BASE
-        fromSecret: NEXT_PUBLIC_NOOPUR_API_BASE
-      - key: NEXT_PUBLIC_SANKALP_API_BASE
-        fromSecret: NEXT_PUBLIC_SANKALP_API_BASE
+      - key: BACKEND_INTERNAL_URL
+        fromSecret: BACKEND_INTERNAL_URL
       - key: NEXT_PUBLIC_API_URL
-        value: "https://news-ai-1l4d.onrender.com"
+        fromSecret: NEXT_PUBLIC_API_URL
+      - key: NEXT_PUBLIC_AUTH_API_URL
+        value: "https://pravesh.blackholeinfiverse.com"
+      - key: NEXT_PUBLIC_AUTH_LAUNCHER_URL
+        value: "https://pravesh.blackholeinfiverse.com"
+      - key: NEXT_PUBLIC_BHIV_APP_KEY
+        value: samachar
+      - key: NEXT_PUBLIC_BHIV_AUTH_STRICT
+        value: "true"
+      - key: BHIV_COOKIE_NAME
+        value: blackhole_token
+      - key: JWT_SECRET
+        fromSecret: JWT_SECRET
+      - key: TTV_INTERNAL_URL
+        value: "http://163.128.209.18:8019"
+      - key: NEXT_PUBLIC_TTV_API_URL
+        value: /ttv-proxy
+      - key: VITE_STT_API_URL
+        value: "http://163.128.209.18:8020"

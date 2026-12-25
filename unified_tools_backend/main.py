@@ -8213,11 +8213,25 @@ from runtime.guptachar_boundary import (
     is_public_retrieval_blocked,
 )
 from runtime.quantum_bridge_client import create_quantum_bridge_router
+from runtime.tantra_client import create_tantra_client_router
 from runtime.tantra_participant import create_tantra_router
+from runtime.vajra_client import create_vajra_router
 
 app.include_router(create_guptachar_router(_verify_guptachar_local_bearer, ManualIntelligenceService))
 app.include_router(create_quantum_bridge_router(dependencies=[Depends(require_real_user)]))
 app.include_router(create_tantra_router(ManualIntelligenceService))
+app.include_router(
+    create_tantra_client_router(
+        read_dependencies=[Depends(require_read_access)],
+        write_dependencies=[Depends(require_real_user)],
+    )
+)
+app.include_router(
+    create_vajra_router(
+        read_dependencies=[Depends(require_read_access)],
+        write_dependencies=[Depends(require_real_user)],
+    )
+)
 
 
 @app.get("/api/v1/stt/health", dependencies=[Depends(require_read_access)], tags=["STT"])

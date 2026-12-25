@@ -23,10 +23,21 @@ const nextConfig = {
       process.env.NEXT_PUBLIC_API_URL ||
       'https://news-ai-1l4d.onrender.com'
     ).replace(/\/$/, '')
+    const rawTtv = (process.env.NEXT_PUBLIC_TTV_API_URL || '').trim()
+    const ttvBase = (
+      process.env.TTV_INTERNAL_URL ||
+      (rawTtv.startsWith('http://') || rawTtv.startsWith('https://')
+        ? rawTtv
+        : 'http://163.128.209.18:8019')
+    ).replace(/\/$/, '')
     return [
       {
         source: '/api/:path*',
         destination: `${backendBase}/api/:path*`,
+      },
+      {
+        source: '/ttv-proxy/:path*',
+        destination: `${ttvBase}/:path*`,
       },
     ]
   },

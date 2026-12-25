@@ -29,7 +29,7 @@ interface TTVGeneratePayload {
   voice: boolean
 }
 
-const TTV_API_URL = (process.env.NEXT_PUBLIC_TTV_API_URL || 'http://163.128.209.18:8019').replace(/\/$/, '')
+const TTV_API_URL = (process.env.NEXT_PUBLIC_TTV_API_URL || '/ttv-proxy').replace(/\/$/, '')
 const POLL_INTERVAL_MS = 3000
 const MAX_POLL_ATTEMPTS = 200
 

@@ -1,7 +1,7 @@
 # BHIV Samachar (`bhiv-News-Ai`) — Deployment Handoff Guide (For Alay)
 
-> **Security Note:** No real API keys or secrets are stored in this document. Share secret values (`JWT_SECRET`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `FINNHUB_API_KEY`, `MARKETAUX_API_KEY`, DB connection strings) separately via your secure secrets manager / Render/VM dashboard.
-> **Pre-Deploy Repo Note:** Before deploying from `main`, confirm all latest `VettingService`, `Markets`/`Trending`, `trafilatura`, and frontend cleanup commits are pushed, and note that [render.yaml](render.yaml) still contains legacy variables (`OLLAMA_*`, `NEXT_PUBLIC_SANKALP_API_BASE`)—use the variable list below as the source of truth.
+> **Security Note:** No real API keys or secrets are stored in this document. Share secret values (`JWT_SECRET`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `FINNHUB_API_KEY`, `MARKETAUX_API_KEY`, `VAJRA_TANTRA_SECRET`, `GUPTACHAR_JWT_PUBLIC_KEY`, DB connection strings) separately via your secure secrets manager / Render/VM dashboard.
+> **Pre-Deploy Repo Note:** Before deploying from `main`, confirm all latest TANTRA Participant (`tantra_participant.py`), TANTRA Core / VAJRA client (`tantra_client.py`, `vajra_client.py`), Quantum Bridge, and frontend `/ttv-proxy` commits are pushed. [render.yaml](render.yaml) is aligned with this guide.
 
 ---
 
@@ -15,9 +15,11 @@
 ### Already-Deployed Ecosystem Endpoints
 - **Pravesh SSO (Prod)**: `https://pravesh.blackholeinfiverse.com`
 - **Samachar-STT VM**: `http://163.128.209.18:8020` *(proxied server-side via Backend `/api/v1/stt/*`)*
-- **Samachar-TTV VM**: `http://163.128.209.18:8019`
-- **BHIV Bucket VM**: `http://163.128.209.18:8012` *(note: check with Siddesh on isolated vs shared chain before enabling `/api/ingest` writes in prod)*
+- **Samachar-TTV VM**: `http://163.128.209.18:8019` *(proxied via Frontend Next.js rewrite `/ttv-proxy/*` when `NEXT_PUBLIC_TTV_API_URL=/ttv-proxy`)*
+- **BHIV Bucket VM**: `http://163.128.209.18:8012` *(check with Siddesh on isolated vs shared chain before enabling `/api/ingest` writes in prod)*
 - **Q-Sutra (Quantum Bridge)**: `https://qsutra.blackholeinfiverse.com`
+- **VAJRA TrustStore**: `https://vajra.blackholeinfiverse.com`
+- **TANTRA Core**: staging URL/Bucket URL to be confirmed with Ranjit/Alay (`http://163.128.209.18:3009` was previously referenced)
 
 ---
 
@@ -29,7 +31,7 @@ cd unified_tools_backend
 pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port $PORT
 ```
-*(Run with a single Uvicorn worker if using local SQLite + in-process feed cache/Bucket chain lock, or provision `MONGODB_URL` + shared cache before scaling workers.)*
+*(Run with a single Uvicorn worker if using local SQLite, `tantra_jti_replay.db`, or in-process feed cache/Bucket chain lock. Multi-replica deployments require `MONGODB_URL` plus shared storage/Redis for replay state.)*
 
 ### Environment Variables (`unified_tools_backend`)
 ```env
@@ -40,7 +42,7 @@ PORT=8000
 # CORS (include deployed frontend origin & Pravesh origin)
 ALLOWED_ORIGINS=https://samachar.blackholeinfiverse.com,https://pravesh.blackholeinfiverse.com
 
-# BHIV Auth / Pravesh SSO (must match Pravesh & Frontend JWT_SECRET)
+# BHIV Auth / Pravesh SSO (must match Pravesh & Frontend JWT_SECRET; required in production)
 JWT_SECRET=<SET_SHARED_HS256_JWT_SECRET>
 JWT_SECRET_KEY=<SET_SAME_OR_BACKEND_SECRET>
 BHIV_APP_KEY=samachar
@@ -81,6 +83,28 @@ SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK=false
 QCG_BASE_URL=https://qsutra.blackholeinfiverse.com
 QCG_TIMEOUT_SECONDS=15
 QCG_ENABLE_QUANTUM_BRIDGE=true
+
+# TANTRA Execution Participant (inbound Sarathi-verified /api/v1/tantra/execute)
+SARATHI_JWKS_URL=<SET_STAGING_OR_PROD_SARATHI_JWKS_URL>
+TANTRA_JWT_ISSUER=tantra-sarathi
+TANTRA_JWT_AUDIENCE=tantra-bridge
+TANTRA_JWKS_CACHE_TTL_SEC=300
+TANTRA_JTI_STORE_PATH=output/tantra_jti_replay.db
+
+# Outbound TANTRA Core & Bucket Correlation (/api/v1/tantra/initiate)
+TANTRA_BASE_URL=<SET_CONFIRMED_TANTRA_CORE_URL>
+TANTRA_BUCKET_URL=<SET_CONFIRMED_TANTRA_BUCKET_URL>
+TANTRA_TIMEOUT_SECONDS=15
+
+# VAJRA TrustStore (/api/v1/vajra/*)
+VAJRA_BASE_URL=https://vajra.blackholeinfiverse.com
+VAJRA_TANTRA_SECRET=<SET_VAJRA_BEARER_SECRET>
+VAJRA_TIMEOUT_SECONDS=15
+
+# Guptachar RS256 Isolation (optional unless Guptachar governed endpoints are enabled)
+GUPTACHAR_JWT_ISSUER=<SET_GUPTACHAR_ISSUER>
+GUPTACHAR_JWT_AUDIENCE=<SET_GUPTACHAR_AUDIENCE>
+GUPTACHAR_JWT_PUBLIC_KEY=<SET_PEM_PUBLIC_KEY>
 # VISION_RUNTIME_URL=<SET_IF_VISION_DEPLOYED>
 ```
 
@@ -103,7 +127,8 @@ npm start
 ```env
 NEXT_PUBLIC_ENV=production
 
-# Deployed Backend HTTPS URL (all pointing to the deployed FastAPI service)
+# Deployed Backend HTTPS URL (server-side rewrite + browser API base)
+BACKEND_INTERNAL_URL=https://<your-backend-domain>
 NEXT_PUBLIC_API_URL=https://<your-backend-domain>
 NEXT_PUBLIC_API_BASE_URL=https://<your-backend-domain>
 NEXT_PUBLIC_NOOPUR_API_BASE=https://<your-backend-domain>
@@ -118,7 +143,8 @@ BHIV_COOKIE_NAME=blackhole_token
 JWT_SECRET=<SET_MATCHING_HS256_JWT_SECRET>
 
 # External Media Endpoints
-NEXT_PUBLIC_TTV_API_URL=http://163.128.209.18:8019
+TTV_INTERNAL_URL=http://163.128.209.18:8019
+NEXT_PUBLIC_TTV_API_URL=/ttv-proxy
 VITE_STT_API_URL=http://163.128.209.18:8020
 
 # Optional PostgreSQL (only used if Prisma DB features are enabled; read-only /feed uses FastAPI)
@@ -137,11 +163,14 @@ VITE_STT_API_URL=http://163.128.209.18:8020
    - Set `BHIV_AUTH_STRICT=false` / `NEXT_PUBLIC_BHIV_AUTH_STRICT=false` **only** if Guest Read-Only mode should be enabled initially; set both to `true` for strict login enforcement.
 2. **Reverse Proxy / Load Balancer Timeouts**:
    - Set Nginx/Render/ALB request timeout to **≥ 120 seconds** on the backend. Live scraping + LLM vetting/summarization on long live-updates articles can take 15–80 seconds (frontend timeout is `120s`).
-3. **HTTPS Mixed-Content Check**:
-   - STT already routes browser → HTTPS backend (`/api/v1/stt/*`) → `http://163.128.209.18:8020`, so it works over HTTPS without mixed-content issues.
-   - TTV (`NEXT_PUBLIC_TTV_API_URL=http://163.128.209.18:8019`) is called directly from the browser; if served over `https://samachar.blackholeinfiverse.com`, browsers may block plain `http://` calls unless TTV has an HTTPS endpoint/proxy.
+3. **HTTPS Mixed-Content Handling (STT & TTV)**:
+   - STT routes browser → HTTPS backend (`/api/v1/stt/*`) → `http://163.128.209.18:8020`.
+   - TTV defaults to `/ttv-proxy/*` (Next.js server-side rewrite → `TTV_INTERNAL_URL`, default `http://163.128.209.18:8019`), avoiding browser mixed-content errors over HTTPS.
 4. **Disk Persistence (if `MONGODB_URL` is unset)**:
-   - Mount persistent storage for `unified_tools_backend/output/` (`OUTPUT_STORAGE_ROOT`) and `unified_tools_backend/news_ai_local.db` (`SQLITE_DB_PATH`).
+   - Mount persistent storage for `unified_tools_backend/output/` (`OUTPUT_STORAGE_ROOT`, `tantra_jti_replay.db`, Guptachar storage) and `unified_tools_backend/news_ai_local.db` (`SQLITE_DB_PATH`).
+5. **TANTRA + VAJRA Cross-Owner Coordination**:
+   - Register Samachar capabilities in staging/prod MASTERDB via `python unified_tools_backend/scripts/register_tantra_capabilities.py` once `SARATHI_JWKS_URL` and MASTERDB credentials are ready.
+   - Confirm with Prakash/Ranjit whether production VAJRA provenance writes (`POST /api/vajra/provenance/retrieval`) should be triggered downstream by TANTRA Execution or directly from Samachar, to avoid duplicate writes.
 
 ---
 
@@ -156,6 +185,11 @@ curl -sS -i "$BACKEND_URL/health"
 curl -sS -i "$BACKEND_URL/api/v1/news-feed?category=markets&limit=10"
 curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/news-feed?category=markets&limit=10"
 curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/stt/health"
+curl -sS -i "$BACKEND_URL/api/v1/tantra/health"
+curl -sS -i "$BACKEND_URL/api/v1/tantra/capabilities"
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/tantra/core-health"
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/vajra/health"
+curl -sS -i -b "$SAMACHAR_COOKIE_JAR" "$BACKEND_URL/api/v1/vajra/chain-integrity"
 curl -sS -i https://pravesh.blackholeinfiverse.com/api/auth/contract
 curl -sS -i -b "$SAMACHAR_COOKIE_JAR" 'https://pravesh.blackholeinfiverse.com/api/sso/session?app=samachar'
 ```
