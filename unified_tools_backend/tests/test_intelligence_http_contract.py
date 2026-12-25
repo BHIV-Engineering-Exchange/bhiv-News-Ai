@@ -21,6 +21,11 @@ SATELLITE = "/api/v1/intelligence/satellite"
 CONTENT = "The Pune library plans to open an additional reading room."
 
 
+@pytest.fixture(autouse=True)
+def contract_signing_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "samachar-contract-fixture-signing-key")
+
+
 def _assurance_auth_headers():
     token = jwt.encode(
         {
@@ -265,9 +270,13 @@ def test_ingest_bucket_fallback_respects_env_guard(tmp_path, monkeypatch):
     assert resp_dev.status_code == 200, resp_dev.text
     assert resp_dev.json()["bucket_artifact"]["status"] == "local_fallback"
 
-    # Blocked in production even if fallback flag is set
+    # Production rejects fallback with the documented flag and with accidental opt-in.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    resp_prod = ingest_client.post("/api/ingest", files={"file": ("note.txt", b"Hello Samachar", "text/plain")})
-    assert resp_prod.status_code == 500
-    assert resp_prod.json()["error"]["code"] == "BUCKET_PERSISTENCE_ERROR"
+    for flag in ("false", "true"):
+        monkeypatch.setenv("SAMACHAR_ALLOW_LOCAL_BUCKET_FALLBACK", flag)
+        response = ingest_client.post(
+            "/api/ingest", files={"file": ("note.txt", b"Hello Samachar", "text/plain")}
+        )
+        assert response.status_code == 500
+        assert response.json()["error"]["code"] == "BUCKET_PERSISTENCE_ERROR"
     assert list(temp.iterdir()) == []
