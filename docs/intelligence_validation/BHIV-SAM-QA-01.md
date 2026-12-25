@@ -10,7 +10,11 @@ fixtures. This review implements the assigned assurance scope.
 Requested eleven-module suite reported 163 passed and 1 skipped. The full
 updated CI backend selection reported 176 passed and 1 skipped. Both skips
 are the same loopback Cyber-Kavach test, which requires a separate
-bhiv-cybersecurity checkout. No live Cyber-Kavach delivery is claimed.
+bhiv-cybersecurity checkout. On December 25, the Cyber-Kavach module was rerun with the companion
+repository at commit ffbf999de63408bd9ee836f6fe0275019ee10b16.
+All four tests passed, including the previously skipped loopback HTTP test.
+This verifies local service-to-service delivery. Production delivery remains
+unverified. The CI run without the companion checkout still skips that case.
 
 Local Python 3.11 run in a fresh virtual environment using the backend and
 test requirements. The checkout contains no local .env. Retain the explicit
