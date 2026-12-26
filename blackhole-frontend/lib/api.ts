@@ -490,6 +490,8 @@ export interface NewsFeedItem {
   audio_duration?: number
   priority_score?: number
   trend_score?: number
+  trend_sources?: number
+  is_trending?: boolean
   synthesis_status?: string
   url?: string
   source?: string
@@ -498,7 +500,9 @@ export interface NewsFeedItem {
   publishedAt?: string
   timestamp?: string
   readTime?: string
-  origin?: 'rss_feed' | 'scraped_db' | 'output_store'
+  origin?: 'rss_feed' | 'scraped_db' | 'output_store' | 'market_api'
+  tickers?: string[]
+  market_sentiment?: string
 }
 
 export type LiveFeedItem = NewsFeedItem
@@ -517,6 +521,7 @@ export async function getSamacharNewsFeed(options?: {
   search?: string
   limit?: number
   refresh?: boolean
+  sortBy?: 'latest' | 'trending'
 }): Promise<NewsFeedResponse> {
   try {
     const params = new URLSearchParams()
@@ -531,6 +536,9 @@ export async function getSamacharNewsFeed(options?: {
     }
     if (options?.refresh) {
       params.set('refresh', 'true')
+    }
+    if (options?.sortBy && options.sortBy !== 'latest') {
+      params.set('sort_by', options.sortBy)
     }
     const query = params.toString()
     const url = `${SHARED_API_BASE}/api/v1/news-feed${query ? `?${query}` : ''}`

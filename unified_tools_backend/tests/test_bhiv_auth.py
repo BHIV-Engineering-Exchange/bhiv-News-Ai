@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 import jwt
+import pytest
+from unittest.mock import AsyncMock
 
 import database
 from main import app
@@ -147,3 +149,59 @@ def test_strict_mode_blocks_unauthenticated_and_guest_reads(tmp_path, monkeypatc
         assert client.get("/api/scraped-news").status_code == 401
         assert client.get("/api/scraped-news", cookies={"blackhole_token": guest_tok}).status_code == 403
         assert client.get("/api/scraped-news", cookies={"blackhole_token": real_tok}).status_code == 200
+
+
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/v1/news-feed"),
+    ("GET", "/api/v1/news-feed/sources"),
+    ("POST", "/api/v1/news-feed/refresh"),
+    ("POST", "/api/unified-news-workflow"),
+    ("POST", "/api/fast-news-workflow"),
+    ("POST", "/api/ingest"),
+    ("GET", "/api/v1/stt/health"),
+    ("POST", "/api/v1/stt/transcribe"),
+    ("POST", "/api/vet"),
+    ("POST", "/api/summarize"),
+    ("POST", "/api/v1/guptachar/truth-query"),
+    ("GET", "/api/v1/guptachar/records/test-trace"),
+])
+def test_production_route_rejections(monkeypatch, method, path):
+    secret = "samachar-auth-fixture-signing-key"
+    monkeypatch.setenv("JWT_SECRET", secret)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("BHIV_AUTH_STRICT", "true")
+    with TestClient(app) as client:
+        assert client.request(method, path).status_code == 401
+        for claims in (
+            {"allowedApps": ["gurukul"]},
+            {"lifecycle_status": "REVOKED"},
+            {"isGuest": True},
+        ):
+            auth = {"Authorization": "Bearer " + _mint_token(secret, claims)}
+            assert client.request(method, path, headers=auth).status_code == 403
+
+
+@pytest.mark.parametrize("strict", ["false", "true"])
+def test_feed_guest_boundary_and_real_user_writes(monkeypatch, strict):
+    secret = "samachar-auth-fixture-signing-key"
+    monkeypatch.setenv("JWT_SECRET", secret)
+    monkeypatch.setenv("BHIV_AUTH_STRICT", strict)
+    feed = AsyncMock(return_value={"items": []})
+    monkeypatch.setattr("news_feed.rss_service.SamacharNewsFeedService.get_feed", feed)
+    guest = {"Authorization": "Bearer " + _mint_token(secret, {"isGuest": True})}
+    with TestClient(app) as client:
+        for path in ("/api/v1/news-feed", "/api/v1/news-feed/sources"):
+            assert client.get(path, headers=guest).status_code == (200 if strict == "false" else 403)
+        for path in ("/api/v1/news-feed/refresh", "/api/ingest"):
+            assert client.post(path, headers=guest).status_code == 403
+            assert client.post(path).status_code == 401
+    assert feed.await_count == (1 if strict == "false" else 0)
+
+
+@pytest.mark.parametrize("enabled", ["false", "true"])
+def test_production_disables_demo_login_even_with_opt_in(monkeypatch, enabled):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SAMACHAR_ENABLE_DEMO_LOGIN", enabled)
+    with TestClient(app) as client:
+        response = client.post("/api/login", json={"username": "demo", "password": "unused"})
+    assert response.status_code == 404

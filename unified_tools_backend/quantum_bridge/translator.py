@@ -1,11 +1,13 @@
 import hashlib
 import json
 import math
-from typing import Dict, List
+from typing import Any, Dict, List, Optional
 
 from quantum_bridge.eligibility import MAX_QUBITS, MIN_QUBITS, infer_qasm_qubits
 from quantum_bridge.models import (
     BRIDGE_SCHEMA_VERSION,
+    LEGACY_MAXCUT_WORKLOAD_TYPE,
+    PILOT_WORKLOAD_TYPE,
     QuantumBridgeRequest,
     SignalCorrelation,
     SignalInput,
@@ -21,6 +23,57 @@ def _deterministic_workload_id(payload: Dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
     return f"SAM-QBG-{digest}"
+
+
+def _build_maxcut_qaoa_qasm3(
+    *,
+    num_nodes: int,
+    edges: List[Dict[str, Any]],
+    gamma: float,
+    beta: float,
+) -> tuple[str, Dict[str, Any]]:
+    if num_nodes < MIN_QUBITS or num_nodes > MAX_QUBITS:
+        raise TranslationError(f"num_nodes must be between {MIN_QUBITS} and {MAX_QUBITS}, got {num_nodes}")
+    if not edges:
+        raise TranslationError("edges must be non-empty for MaxCut QAOA circuit")
+
+    lines = [
+        "OPENQASM 3.0;",
+        'include "stdgates.inc";',
+        f"qubit[{num_nodes}] q;",
+        f"bit[{num_nodes}] c;",
+    ]
+    for idx in range(num_nodes):
+        lines.append(f"h q[{idx}];")
+
+    edge_meta = []
+    for edge in edges:
+        u = int(edge["u"])
+        v = int(edge["v"])
+        weight = float(edge.get("weight", 1.0))
+        if u < 0 or v < 0 or u >= num_nodes or v >= num_nodes or u == v:
+            raise TranslationError(f"Invalid edge ({u}, {v}) for {num_nodes} nodes")
+        if not math.isfinite(weight) or weight <= 0.0:
+            raise TranslationError("Edge weights must be finite positive numbers")
+        angle = round(2.0 * float(gamma) * weight, 6)
+        lines.append(f"cx q[{u}], q[{v}];")
+        lines.append(f"rz({angle}) q[{v}];")
+        lines.append(f"cx q[{u}], q[{v}];")
+        edge_meta.append({"u": u, "v": v, "weight": weight, "angle": angle})
+
+    mixer_angle = round(2.0 * float(beta), 6)
+    for idx in range(num_nodes):
+        lines.append(f"rx({mixer_angle}) q[{idx}];")
+
+    lines.append("c = measure q;")
+    return "\n".join(lines), {
+        "mapping": "claim_conflict_maxcut_qaoa_p1_v1",
+        "num_nodes": num_nodes,
+        "edges": edge_meta,
+        "gamma": float(gamma),
+        "beta": float(beta),
+        "mixer_angle": mixer_angle,
+    }
 
 
 def _build_signal_ranking_qasm(
@@ -70,8 +123,6 @@ def _build_signal_ranking_qasm(
         lines.append(f"cx q[{i}], q[{j}];")
         coupling_meta.append({"pair": [i, j], "coupling": float(corr.coupling), "phi": phi})
 
-    # Add nearest-neighbor entanglement when no explicit correlations were supplied
-    # so the circuit always exercises multi-qubit entanglement deterministically.
     if not correlations:
         for idx in range(n - 1):
             lines.append(f"cx q[{idx}], q[{idx + 1}];")
@@ -95,10 +146,16 @@ def _build_signal_ranking_qasm(
 
 
 class WorkloadTranslator:
-    """Versioned deterministic translator for Samachar -> QCG OpenQASM circuits."""
+    """Versioned deterministic translator for Samachar -> QCG OpenQASM 3.0 circuits."""
 
     @classmethod
-    def translate(cls, request: QuantumBridgeRequest) -> TranslatedWorkload:
+    def translate(
+        cls,
+        request: QuantumBridgeRequest,
+        *,
+        formulated_edges: Optional[List[Dict[str, Any]]] = None,
+        formulated_num_nodes: Optional[int] = None,
+    ) -> TranslatedWorkload:
         if request.qasm_payload is not None:
             qasm = request.qasm_payload.strip()
             if not qasm:
@@ -132,6 +189,37 @@ class WorkloadTranslator:
                 num_qubits=num_qubits,
                 shots=request.shots,
                 parameter_metadata={"mapping": "explicit_openqasm_v1"},
+            )
+
+        if request.workload_type in {PILOT_WORKLOAD_TYPE, LEGACY_MAXCUT_WORKLOAD_TYPE}:
+            edges = formulated_edges if formulated_edges is not None else (request.edges or [])
+            num_nodes = formulated_num_nodes if formulated_num_nodes is not None else (request.num_nodes or 0)
+            qasm_payload, metadata = _build_maxcut_qaoa_qasm3(
+                num_nodes=num_nodes,
+                edges=edges,
+                gamma=request.gamma,
+                beta=request.beta,
+            )
+            workload_id = request.workload_id or _deterministic_workload_id(
+                {
+                    "bridge_schema_version": BRIDGE_SCHEMA_VERSION,
+                    "workload_type": request.workload_type,
+                    "num_nodes": num_nodes,
+                    "edges": edges,
+                    "gamma": round(float(request.gamma), 6),
+                    "beta": round(float(request.beta), 6),
+                    "shots": request.shots,
+                }
+            )
+            return TranslatedWorkload(
+                bridge_schema_version=BRIDGE_SCHEMA_VERSION,
+                workload_id=workload_id,
+                workload_type=request.workload_type,
+                circuit_format="OPENQASM_3",
+                qasm_payload=qasm_payload,
+                num_qubits=num_nodes,
+                shots=request.shots,
+                parameter_metadata=metadata,
             )
 
         signals = request.signals or []

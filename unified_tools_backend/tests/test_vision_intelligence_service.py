@@ -37,6 +37,10 @@ def test_vision_intelligence_service():
     result = service.process(
         image_bytes=image_bytes,
         filename="test_ship.jpeg",
+        execution_context={
+            "execution_id": "EXEC-VISION-SMOKE-001",
+            "trace_id": "SAM-VISION-SMOKE-001",
+        },
         content_type="image/jpeg",
         return_explainable_image=False
     )

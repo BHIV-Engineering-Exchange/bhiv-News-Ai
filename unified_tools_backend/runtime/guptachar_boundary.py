@@ -357,6 +357,85 @@ def _verify_issuer_token(token: str) -> Optional[Dict[str, Any]]:
     return claims
 
 
+def _is_issuer_rs256_configured() -> bool:
+    return bool(
+        os.getenv("GUPTACHAR_JWT_PUBLIC_KEY", "").strip()
+        and os.getenv("GUPTACHAR_JWT_ISSUER", "").strip()
+        and os.getenv("GUPTACHAR_JWT_AUDIENCE", "").strip()
+    )
+
+
+def require_governed_guptachar_access(permission: str, fallback_clearance_fn):
+    """
+    Unified Guptachar authorization dependency for governance Set B routes.
+
+    When GUPTACHAR_JWT_PUBLIC_KEY / ISSUER / AUDIENCE are configured, enforces
+    strict RS256 + issuer + audience + permission verification (fail-closed, never
+    accepting HS256-only tokens). Otherwise falls back to BHIV Auth clearance.
+    All allowed and denied decisions are recorded to Guptachar's metadata-only audit log.
+    """
+    bearer_scheme = HTTPBearer(auto_error=False)
+
+    def authorize(
+        request: Request,
+        credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
+    ) -> Dict[str, Any]:
+        request_id = getattr(request.state, "request_id", "") or request.headers.get("X-Request-ID", "")
+        trace_id = request.path_params.get("trace_id", "")
+        safe_trace_id = trace_id if OutputStore.TRACE_ID_PATTERN.fullmatch(trace_id) else ""
+
+        if _is_issuer_rs256_configured():
+            if not credentials or not credentials.credentials:
+                append_guptachar_audit_event(
+                    actor="anonymous",
+                    role="none",
+                    action=f"governed_{permission}",
+                    outcome="DENIED_401",
+                    trace_id=safe_trace_id,
+                    request_id=request_id,
+                )
+                raise HTTPException(status_code=401, detail="Authentication required for Guptachar access")
+            claims = _verify_issuer_token(credentials.credentials)
+            if claims is None:
+                append_guptachar_audit_event(
+                    actor="invalid_token",
+                    role="none",
+                    action=f"governed_{permission}",
+                    outcome="DENIED_403",
+                    trace_id=safe_trace_id,
+                    request_id=request_id,
+                )
+                raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
+            request.state.guptachar_principal = claims
+            if permission not in claims["permissions"]:
+                append_guptachar_audit_event(
+                    actor=claims.get("sub", "unknown"),
+                    role=claims.get("role", "guptachar"),
+                    action=f"governed_{permission}",
+                    outcome="DENIED_403",
+                    trace_id=safe_trace_id,
+                    request_id=request_id,
+                )
+                raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
+            return claims
+
+        try:
+            user = fallback_clearance_fn(request=request)
+            return user
+        except HTTPException as exc:
+            append_guptachar_audit_event(
+                actor="bhiv_auth_denied",
+                role="none",
+                action=f"governed_{permission}",
+                outcome=f"DENIED_{exc.status_code}",
+                trace_id=safe_trace_id,
+                request_id=request_id,
+            )
+            raise
+
+    return authorize
+
+
 def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
     router = APIRouter(tags=["Samachar & Guptachar Intelligence"], route_class=GuptacharAuditRoute)
     bearer_scheme = HTTPBearer(auto_error=False)

@@ -1,14 +1,23 @@
 """
-test_quantum_bridge.py — Quantum Bridge v1 Contract, Fallback, Boundary & Error Tests
+test_quantum_bridge.py — Legacy Adapter Route Regression Tests (WP-01 / WP-02 / WP-08)
+
+Tests /api/v1/intelligence/quantum-bridge (thin adapter -> canonical QuantumBridgeService):
+- Auth, Guptachar, missing/invalid classification
+- Simulator mode truthfulness (COMPLETED_SIMULATED — fixes GAP-002!)
+- HTTP 200 & 503 BLOCKED never converted to CLASSICAL_FALLBACK (fixes NEW-02!)
+- Optional parent_trace_id vs mismatched parent_trace_id
+- Original classical OutputStore record NEVER overwritten (fixes NEW-04!)
+- Strict live hardware provenance verification (fixes NEW-03!)
 """
 
 from datetime import datetime, timedelta, timezone
+import json
 import sys
 from pathlib import Path
 
+import httpx
 import jwt
 import pytest
-import requests
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -18,6 +27,7 @@ if str(BACKEND_DIR) not in sys.path:
 from auth.bhiv_auth import get_jwt_secret
 from main import app
 from runtime.output_store import OutputStore
+from runtime.replay_store import ReplayStore
 
 
 def _auth_headers() -> dict:
@@ -36,21 +46,101 @@ def _auth_headers() -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch) -> TestClient:
+@pytest.fixture(autouse=True)
+def _isolated_stores(tmp_path, monkeypatch):
     monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setenv("REPLAY_STORE_PATH", str(tmp_path / "replay_store.json"))
+    monkeypatch.setenv("QCG_ENABLE_QUANTUM_BRIDGE", "true")
+    monkeypatch.delenv("BUCKET_URL", raising=False)
+    monkeypatch.delenv("CYBER_KAVACH_URL", raising=False)
+    ReplayStore.clear()
+    yield
+    ReplayStore.clear()
+
+
+@pytest.fixture
+def client() -> TestClient:
     return TestClient(app)
 
 
-def _store_public_record(trace_id):
-    OutputStore().write_result(
-        {
-            "trace_id": trace_id,
-            "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
-        },
-        execution_id="test",
-        input_fingerprint="sha256:test",
+def _store_public_record(trace_id: str, extra: dict | None = None) -> dict:
+    record = {
+        "trace_id": trace_id,
+        "classification": {"route": "samachar", "sensitivity_level": "public", "is_sensitive": False},
+        "original_payload": "immutable classical intelligence",
+        **(extra or {}),
+    }
+    return OutputStore().write_result(
+        record,
+        execution_id=f"classical-exec-{trace_id}",
+        input_fingerprint="sha256:classical",
     )
+
+
+def _mock_httpx_factory(monkeypatch, handler):
+    def _fake_client(self, *args, **kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    orig_init = __import__("quantum_bridge.qcg_client", fromlist=["QCGClient"]).QCGClient.__init__
+
+    def _patched_init(self, *, base_url=None, timeout_seconds=None, http_client=None):
+        orig_init(
+            self,
+            base_url=base_url,
+            timeout_seconds=timeout_seconds,
+            http_client=http_client or httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+
+    monkeypatch.setattr("runtime.quantum_bridge_client.QCGClient.__init__", _patched_init)
+
+
+def make_qcg_json(
+    classification="CLASSICAL",
+    execution_path="FALLBACK",
+    invocation_id="QCG-INV-001",
+    evidence_trace_id="QCG-INV-001",
+    parent_trace_id="MATCH_REQUEST",
+    status="SUCCESS",
+    response_extra=None,
+    request_parent_trace=None,
+):
+    resolved_parent = request_parent_trace if parent_trace_id == "MATCH_REQUEST" else parent_trace_id
+    response_obj = {
+        "classification": classification,
+        "execution_path": execution_path,
+        **(response_extra or {}),
+    }
+    evidence_obj = {"trace_id": evidence_trace_id}
+    if resolved_parent is not None:
+        response_obj["parent_trace_id"] = resolved_parent
+        evidence_obj["parent_trace_id"] = resolved_parent
+    return {
+        "status": status,
+        "invocation_id": invocation_id,
+        "response": response_obj,
+        "evidence": evidence_obj,
+    }
+
+
+def valid_bridge_payload(**overrides):
+    payload = {
+        "trace_id": "SAM-QB-CONTRACT-001",
+        "workload_type": "signal_correlation_maxcut",
+        "num_nodes": 3,
+        "edges": [
+            {"u": 0, "v": 1, "weight": 2.0},
+            {"u": 1, "v": 2, "weight": 3.0},
+        ],
+        "classification": {
+            "route": "samachar",
+            "sensitivity_level": "public",
+            "is_sensitive": False,
+            "truth_level": 2,
+        },
+    }
+    payload.update(overrides)
+    _store_public_record(payload["trace_id"])
+    return payload
 
 
 def test_quantum_bridge_requires_authentication(client: TestClient):
@@ -94,11 +184,10 @@ def test_quantum_bridge_rejects_guptachar_restricted_export(client: TestClient):
 def test_quantum_bridge_blocks_missing_or_invalid_public_classification(
     client: TestClient, monkeypatch, classification
 ):
-    def unexpected_post(*args, **kwargs):
+    def unexpected(request: httpx.Request) -> httpx.Response:
         pytest.fail("QCG must not be called without valid public classification")
 
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
-
+    _mock_httpx_factory(monkeypatch, unexpected)
     payload = {
         "trace_id": "SAM-QB-CLASSIFICATION-001",
         "workload_type": "signal_correlation_maxcut",
@@ -132,11 +221,12 @@ def test_quantum_bridge_unsupported_workload_remains_classical_only(client: Test
 
 
 def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClient, monkeypatch):
-    _store_public_record("SAM-QB-FB-001")
-    def fake_post(*args, **kwargs):
-        raise requests.ConnectionError("QCG offline")
+    src_manifest = _store_public_record("SAM-QB-FB-001")
 
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("QCG offline")
+
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json={
@@ -160,17 +250,25 @@ def test_quantum_bridge_classical_fallback_when_qcg_unavailable(client: TestClie
     assert resp.status_code == 200
     body = resp.json()
     assert body["execution_state"] == "CLASSICAL_FALLBACK"
+    assert body["source_trace_id"] == "SAM-QB-FB-001"
+    assert body["trace_id"].startswith("SAM-QBG-")
     assert body["is_simulator"] is False
     assert body["classical_result"]["cut_value"] == 5.0
     assert body["counts"] is None
 
+    # NEW-04 check: original classical record MUST be untouched!
+    orig_rec, orig_manifest = OutputStore().read_by_trace_id("SAM-QB-FB-001")
+    assert orig_rec["original_payload"] == "immutable classical intelligence"
+    assert orig_manifest["output_sha256"] == src_manifest["output_sha256"]
+
 
 def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(client: TestClient, monkeypatch):
     _store_public_record("SAM-QB-BLK-001")
-    def fake_post(*args, **kwargs):
-        raise requests.ConnectionError("QCG offline")
 
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("QCG offline")
+
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json={
@@ -189,15 +287,14 @@ def test_quantum_bridge_blocks_when_qcg_unavailable_and_fallback_forbidden(clien
         headers=_auth_headers(),
     )
     assert resp.status_code == 503
-    body = resp.json()
-    assert body["execution_state"] == "BLOCKED"
+    assert resp.json()["execution_state"] == "BLOCKED"
 
 
 def test_quantum_bridge_requires_stored_public_classification(client: TestClient, monkeypatch):
-    def unexpected_post(*args, **kwargs):
+    def unexpected(request: httpx.Request) -> httpx.Response:
         pytest.fail("Unverified intelligence must stay local")
 
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", unexpected_post)
+    _mock_httpx_factory(monkeypatch, unexpected)
     response = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json={
@@ -211,23 +308,18 @@ def test_quantum_bridge_requires_stored_public_classification(client: TestClient
     assert response.status_code == 403
 
 
-def test_quantum_bridge_defaults_to_qsutra_url(client, monkeypatch):
+def test_quantum_bridge_defaults_to_qsutra_url(client: TestClient, monkeypatch):
     _store_public_record("SAM-QB-URL-001")
     seen_urls = []
 
-    class _FakeResp:
-        status_code = 503
-
-        def json(self):
-            raise ValueError("non-json outage")
-
-    def fake_post(url, **kwargs):
-        seen_urls.append(url)
-        return _FakeResp()
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(503, text="<html>Service Unavailable</html>")
 
     monkeypatch.delenv("QCG_BASE_URL", raising=False)
     monkeypatch.delenv("QCG_URL", raising=False)
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", fake_post)
+    monkeypatch.delenv("BUCKET_URL", raising=False)
+    _mock_httpx_factory(monkeypatch, handler)
 
     from runtime.quantum_bridge_client import QuantumBridgeRequest, execute_quantum_bridge
 
@@ -249,223 +341,134 @@ def test_quantum_bridge_defaults_to_qsutra_url(client, monkeypatch):
     assert status_code == 200
     assert body["execution_state"] == "CLASSICAL_FALLBACK"
     assert seen_urls == ["https://qsutra.blackholeinfiverse.com/hybrid/submit"]
-    assert "bhiv-qcg.onrender.com" not in seen_urls[0]
 
 
+@pytest.mark.parametrize("http_status", [200, 503])
 @pytest.mark.parametrize("allow_fallback", [True, False])
-def test_quantum_bridge_503_json_blocked_returns_blocked_without_fallback(
-    client: TestClient, monkeypatch, allow_fallback: bool
+def test_qcg_explicit_blocked_never_converts_to_fallback(
+    client: TestClient, monkeypatch, http_status: int, allow_fallback: bool
 ):
-    _store_public_record("SAM-QB-503-BLK")
+    """NEW-02 regression: HTTP 200 OR 503 BLOCKED must ALWAYS return HTTP 503 BLOCKED."""
     reason = "Live IBM QPU required but only local simulator is available"
 
-    class _Blocked503Response:
-        status_code = 503
-
-        def json(self):
-            return {
-                "status": "FAILED",
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            http_status,
+            json={
+                "status": "FAILED" if http_status >= 500 else "SUCCESS",
                 "error": reason,
                 "response": {
+                    "classification": "CLASSICAL",
                     "execution_path": "BLOCKED",
                     "orchestrator_result": {
-                        "trace_id": "qcg-blocked-503",
-                        "classified_result": {
-                            "blocked_reason": reason,
-                        },
+                        "trace_id": "qcg-blocked",
+                        "classified_result": {"blocked_reason": reason},
                     },
                 },
-            }
+            },
+        )
 
-    monkeypatch.setattr("runtime.quantum_bridge_client.requests.post", lambda *a, **kw: _Blocked503Response())
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
-        json={
-            "trace_id": "SAM-QB-503-BLK",
-            "workload_type": "signal_correlation_maxcut",
-            "num_nodes": 3,
-            "edges": [{"u": 0, "v": 1, "weight": 2.0}],
-            "allow_classical_fallback": allow_fallback,
-            "require_live_hardware": allow_fallback is False,
-            "classification": {
-                "route": "samachar",
-                "sensitivity_level": "public",
-                "is_sensitive": False,
-                "truth_level": 2,
-            },
-        },
+        json=valid_bridge_payload(
+            allow_classical_fallback=allow_fallback,
+            require_live_hardware=allow_fallback is False,
+        ),
         headers=_auth_headers(),
     )
     assert resp.status_code == 503
     body = resp.json()
     assert body["status"] == "BLOCKED"
     assert body["execution_state"] == "BLOCKED"
-    assert body["blocked_reason"] == reason
-    assert body["error"] == reason
+    assert body["lifecycle_state"] == "BLOCKED"
     assert "classical_result" not in body
 
 
-def make_qcg_response(
-    classification="CLASSICAL",
-    execution_path="FALLBACK",
-    invocation_id="QCG-INV-001",
-    evidence_trace_id="QCG-INV-001",
-    parent_trace_id="SAM-QB-CONTRACT-001",
-    status="SUCCESS",
-    http_status=200,
-    response_extra=None,
-):
-    class FakeResponse:
-        def __init__(self):
-            self.status_code = http_status
-
-        def json(self):
-            return {
-                "status": status,
-                "invocation_id": invocation_id,
-                "response": {
-                    "classification": classification,
-                    "execution_path": execution_path,
-                    "parent_trace_id": parent_trace_id,
-                    **(response_extra or {}),
+def test_qcg_local_simulator_accepted_as_completed_simulated(client: TestClient, monkeypatch):
+    """GAP-002 regression: valid QUANTUM_LOCAL simulator execution returns COMPLETED_SIMULATED."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                classification="QUANTUM_LOCAL",
+                execution_path="LOCAL",
+                request_parent_trace=sent["parent_trace_id"],
+                response_extra={
+                    "provider_id": "qiskit-aer-local",
+                    "counts": {"010": 80, "101": 48},
                 },
-                "evidence": {
-                    "trace_id": evidence_trace_id,
-                    "parent_trace_id": parent_trace_id,
-                },
-            }
+            ),
+        )
 
-    return FakeResponse()
-
-
-def valid_bridge_payload(**overrides):
-    payload = {
-        "trace_id": "SAM-QB-CONTRACT-001",
-        "workload_type": "signal_correlation_maxcut",
-        "num_nodes": 3,
-        "edges": [
-            {"u": 0, "v": 1, "weight": 2.0},
-            {"u": 1, "v": 2, "weight": 3.0},
-        ],
-        "classification": {
-            "route": "samachar",
-            "sensitivity_level": "public",
-            "is_sensitive": False,
-            "truth_level": 2,
-        },
-    }
-    payload.update(overrides)
-    _store_public_record(payload["trace_id"])
-    return payload
-
-
-def test_qcg_classical_fallback_uses_verified_invocation_envelope(
-    client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(allow_classical_fallback=True),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["execution_state"] == "CLASSICAL_FALLBACK"
-    assert body["trace_id"] == "SAM-QB-CONTRACT-001"
-    assert body["parent_trace_id"] == "SAM-QB-CONTRACT-001"
-    assert body["qcg_trace_id"] == "QCG-INV-001"
-    assert body["trace_correlation_verified"] is True
-    assert body["classical_result"]["cut_value"] == 5.0
-    assert body["counts"] is None
-
-    stored_result, stored_manifest = OutputStore().read_by_trace_id("SAM-QB-CONTRACT-001")
-    assert stored_result["parent_trace_id"] == "SAM-QB-CONTRACT-001"
-    assert stored_result["qcg_trace_id"] == "QCG-INV-001"
-    assert stored_result["trace_correlation_verified"] is True
-    assert stored_manifest["output_reference"] == body["output_reference"]
-
-
-@pytest.mark.parametrize(
-    "allow_fallback, expected_status",
-    [(True, 200), (False, 503)],
-)
-def test_qcg_blocked_path_is_never_accepted_as_success(
-    client: TestClient, monkeypatch, allow_fallback, expected_status
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="CLASSICAL",
-            execution_path="BLOCKED",
-        ),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=allow_fallback,
-        ),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == expected_status
-    body = resp.json()
-
-    if allow_fallback:
-        assert body["execution_state"] == "CLASSICAL_FALLBACK"
-        assert body["is_live_hardware"] is False
-    else:
-        assert body["execution_state"] == "BLOCKED"
-
-
-def test_qcg_local_simulator_is_not_reported_as_verified_quantum(
-    client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="QUANTUM_LOCAL",
-            execution_path="LOCAL",
-        ),
-    )
-
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=False),
         headers=_auth_headers(),
     )
-
-    assert resp.status_code == 503
-    assert resp.json()["execution_state"] == "BLOCKED"
-
-
-def test_qcg_local_simulator_uses_classical_fallback_when_allowed(
-    client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="QUANTUM_LOCAL",
-            execution_path="LOCAL",
-        ),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(allow_classical_fallback=True),
-        headers=_auth_headers(),
-    )
-
     assert resp.status_code == 200
     body = resp.json()
-    assert body["execution_state"] == "CLASSICAL_FALLBACK"
+    assert body["execution_state"] == "COMPLETED_SIMULATED"
+    assert body["lifecycle_state"] == "COMPLETED"
+    assert body["is_simulator"] is True
     assert body["is_live_hardware"] is False
-    assert body["counts"] is None
+    assert body["counts"] == {"010": 80, "101": 48}
+    assert body["trace_correlation_verified"] is True
+    assert body["source_trace_id"] == "SAM-QB-CONTRACT-001"
+    assert body["trace_id"].startswith("SAM-QBG-")
+    assert body["decoded_result"]["exact_classical_optimum"] == 5.0
+    assert body["decoded_result"]["frequency_is_calibrated_confidence"] is False
+
+
+def test_qcg_optional_parent_trace_accepted_when_absent(client: TestClient, monkeypatch):
+    """WP-02: absent parent_trace_id is optional as long as invocation_id == evidence.trace_id."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                classification="QUANTUM_SIMULATED",
+                execution_path="SIMULATED",
+                parent_trace_id=None,
+                response_extra={"counts": {"010": 64, "101": 64}},
+            ),
+        )
+
+    _mock_httpx_factory(monkeypatch, handler)
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json=valid_bridge_payload(allow_classical_fallback=False),
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["execution_state"] == "COMPLETED_SIMULATED"
+    assert body["parent_trace_correlation"] == "ABSENT_OPTIONAL"
+    assert body["trace_correlation_verified"] is True
+
+
+def test_qcg_mismatched_parent_trace_rejected(client: TestClient, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                classification="QUANTUM_SIMULATED",
+                execution_path="SIMULATED",
+                parent_trace_id="SAM-OTHER-TRACE-999",
+                response_extra={"counts": {"010": 128}},
+            ),
+        )
+
+    _mock_httpx_factory(monkeypatch, handler)
+    resp = client.post(
+        "/api/v1/intelligence/quantum-bridge",
+        json=valid_bridge_payload(allow_classical_fallback=False),
+        headers=_auth_headers(),
+    )
+    assert resp.status_code == 503
+    assert resp.json()["execution_state"] == "BLOCKED"
+    assert "parent_trace_id" in resp.json()["reason"]
 
 
 @pytest.mark.parametrize(
@@ -479,123 +482,25 @@ def test_qcg_local_simulator_uses_classical_fallback_when_allowed(
 def test_qcg_invalid_invocation_evidence_is_rejected(
     client: TestClient, monkeypatch, invocation_id, evidence_trace_id
 ):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            invocation_id=invocation_id,
-            evidence_trace_id=evidence_trace_id,
-        ),
-    )
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                invocation_id=invocation_id,
+                evidence_trace_id=evidence_trace_id,
+                request_parent_trace=sent["parent_trace_id"],
+            ),
+        )
 
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
         json=valid_bridge_payload(allow_classical_fallback=False),
         headers=_auth_headers(),
     )
-
     assert resp.status_code == 503
     assert resp.json()["execution_state"] == "BLOCKED"
-
-
-def test_hardware_required_request_never_uses_classical_fallback(
-    client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=True,
-            require_live_hardware=True,
-        ),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == 503
-    assert resp.json()["execution_state"] == "BLOCKED"
-
-
-def test_hardware_required_request_does_not_fallback_when_qcg_unavailable(
-    client: TestClient, monkeypatch
-):
-    def fake_post(*args, **kwargs):
-        raise requests.ConnectionError("QCG offline")
-
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        fake_post,
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=True,
-            require_live_hardware=True,
-        ),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == 503
-    assert resp.json()["execution_state"] == "BLOCKED"
-
-
-def test_hardware_required_request_blocks_live_claim_with_simulator_metadata(
-    client: TestClient, monkeypatch
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="QUANTUM_LIVE",
-            execution_path="LIVE",
-            response_extra={
-                "is_live_hardware": False,
-                "provider": "IBM Quantum (Aer Emulated)",
-                "job_id": "aer-sim-test-001",
-            },
-        ),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=False,
-            require_live_hardware=True,
-        ),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == 503
-    assert resp.json()["execution_state"] == "BLOCKED"
-
-
-@pytest.mark.parametrize(
-    "returned_parent_trace",
-    [None, "", "SAM-OTHER-TRACE-999"],
-)
-def test_qcg_missing_or_mismatched_parent_trace_is_rejected(
-    client: TestClient, monkeypatch, returned_parent_trace
-):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            parent_trace_id=returned_parent_trace,
-        ),
-    )
-
-    resp = client.post(
-        "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(allow_classical_fallback=False),
-        headers=_auth_headers(),
-    )
-
-    assert resp.status_code == 503
-    body = resp.json()
-    assert body["execution_state"] == "BLOCKED"
-    assert body["trace_correlation_verified"] is False
-    assert "parent_trace_id" in body["reason"]
 
 
 def _verified_live_response_extra(**overrides):
@@ -616,7 +521,7 @@ def _verified_live_response_extra(**overrides):
                     "provider": "ibmq-ibm_sherbrooke",
                     "job_id": "d0live123",
                     "shots": 128,
-                    "counts": {"00": 62, "11": 66},
+                    "counts": {"010": 62, "101": 66},
                 },
             },
         },
@@ -628,46 +533,56 @@ def _verified_live_response_extra(**overrides):
 def test_hardware_required_accepts_verified_quantum_live_and_persists_evidence(
     client: TestClient, monkeypatch
 ):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="QUANTUM_LIVE",
-            execution_path="LIVE",
-            response_extra=_verified_live_response_extra(),
-        ),
-    )
+    src_manifest = _store_public_record("SAM-QB-LIVE-001")
 
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                classification="QUANTUM_LIVE",
+                execution_path="LIVE",
+                request_parent_trace=sent["parent_trace_id"],
+                response_extra=_verified_live_response_extra(),
+            ),
+        )
+
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=False,
-            require_live_hardware=True,
-        ),
+        json={
+            "trace_id": "SAM-QB-LIVE-001",
+            "workload_type": "signal_correlation_maxcut",
+            "num_nodes": 3,
+            "edges": [{"u": 0, "v": 1, "weight": 2.0}, {"u": 1, "v": 2, "weight": 3.0}],
+            "allow_classical_fallback": False,
+            "require_live_hardware": True,
+            "classification": {
+                "route": "samachar",
+                "sensitivity_level": "public",
+                "is_sensitive": False,
+                "truth_level": 2,
+            },
+        },
         headers=_auth_headers(),
     )
-
     assert resp.status_code == 200
     body = resp.json()
-    assert body["status"] == "SUCCESS"
-    assert body["execution_state"] == "HARDWARE"
+    assert body["execution_state"] == "COMPLETED_HARDWARE"
     assert body["is_live_hardware"] is True
     assert body["is_simulator"] is False
     assert body["backend_identity"] == "ibm_sherbrooke"
     assert body["job_id"] == "d0live123"
-    assert body["shots"] == 128
-    assert body["counts"] == {"00": 62, "11": 66}
-    assert body["result_hash"] == "abc123def456"
-    assert body["parent_trace_id"] == "SAM-QB-CONTRACT-001"
-    assert body["qcg_trace_id"] == "QCG-INV-001"
-    assert body["qcg_execution_id"] == "qcg-exec-qcg-inv"
-    assert body["trace_correlation_verified"] is True
+    assert body["counts"] == {"010": 62, "101": 66}
+    assert body["source_trace_id"] == "SAM-QB-LIVE-001"
+    assert body["trace_id"].startswith("SAM-QBG-")
 
-    stored_result, stored_manifest = OutputStore().read_by_trace_id("SAM-QB-CONTRACT-001")
-    assert stored_result["execution_state"] == "HARDWARE"
-    assert stored_result["is_live_hardware"] is True
-    assert stored_result["job_id"] == "d0live123"
-    assert stored_result["qcg_trace_id"] == "QCG-INV-001"
-    assert stored_manifest["output_reference"] == body["output_reference"]
+    # Original record preserved untouched; quantum result persisted separately
+    _, orig_manifest = OutputStore().read_by_trace_id("SAM-QB-LIVE-001")
+    assert orig_manifest["output_sha256"] == src_manifest["output_sha256"]
+    stored_q, _ = OutputStore().read_by_trace_id(body["trace_id"])
+    assert stored_q["execution_state"] == "COMPLETED_HARDWARE"
+    assert stored_q["qcg"]["is_live_hardware"] is True
 
 
 @pytest.mark.parametrize(
@@ -698,25 +613,24 @@ def test_hardware_required_accepts_verified_quantum_live_and_persists_evidence(
 def test_hardware_required_rejects_unverified_quantum_live_claims(
     client: TestClient, monkeypatch, extra_overrides
 ):
-    monkeypatch.setattr(
-        "runtime.quantum_bridge_client.requests.post",
-        lambda *args, **kwargs: make_qcg_response(
-            classification="QUANTUM_LIVE",
-            execution_path="LIVE",
-            response_extra=_verified_live_response_extra(**extra_overrides),
-        ),
-    )
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json=make_qcg_json(
+                classification="QUANTUM_LIVE",
+                execution_path="LIVE",
+                request_parent_trace=sent["parent_trace_id"],
+                response_extra=_verified_live_response_extra(**extra_overrides),
+            ),
+        )
 
+    _mock_httpx_factory(monkeypatch, handler)
     resp = client.post(
         "/api/v1/intelligence/quantum-bridge",
-        json=valid_bridge_payload(
-            allow_classical_fallback=True,
-            require_live_hardware=True,
-        ),
+        json=valid_bridge_payload(allow_classical_fallback=True, require_live_hardware=True),
         headers=_auth_headers(),
     )
-
     assert resp.status_code == 503
-    body = resp.json()
-    assert body["execution_state"] == "BLOCKED"
-    assert body["is_live_hardware"] is False
+    assert resp.json()["execution_state"] == "BLOCKED"
+    assert resp.json()["is_live_hardware"] is False

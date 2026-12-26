@@ -134,3 +134,113 @@ async def test_video_search_returns_empty_honestly_without_mock_rickroll(monkeyp
     assert res["videos"] == []
     assert res["total_results"] == 0
     assert res["fallback_used"] is False
+
+
+@pytest.mark.asyncio
+async def test_source_credibility_and_bias_word_boundaries():
+    hindu = await backend_main.VettingService.analyze_source_credibility("https://www.thehindu.com/news/national/article1.ece")
+    assert hindu["level"] == "HIGHLY_CREDIBLE"
+    assert hindu["score"] == 90
+
+    bbc_uk = await backend_main.VettingService.analyze_source_credibility("https://www.bbc.co.uk/news/world-123")
+    assert bbc_uk["level"] == "HIGHLY_CREDIBLE"
+
+    spoofed = await backend_main.VettingService.analyze_source_credibility("https://notreuters.com/fake")
+    assert spoofed["level"] == "UNKNOWN"
+
+    hyderabad_bias = await backend_main.VettingService.detect_bias_and_sentiment(
+        "According to officials in Hyderabad, growth and positive gains continued this quarter."
+    )
+    assert hyderabad_bias["sentiment"] == "positive"
+    assert hyderabad_bias["bias_level"] == "LOW"
+
+
+@pytest.mark.asyncio
+async def test_cross_verify_claims_uses_llm_reasoning_on_corroboration(monkeypatch):
+    monkeypatch.setattr(backend_main, "SERPER_API_KEY", None)
+
+    class _FakeResp:
+        status_code = 200
+        text = SAMPLE_GNEWS_CORROBORATION
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return _FakeResp()
+
+    monkeypatch.setattr(backend_main.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(
+        SamacharLLMClient,
+        "get_configured_providers",
+        staticmethod(lambda: [{"name": "groq", "model": "openai/gpt-oss-20b"}]),
+    )
+
+    async def fake_complete_corroborated(**kwargs):
+        assert "Policy Bill Approved - Reuters" in kwargs["user_prompt"]
+        return {
+            "agreement_score": 92,
+            "verdict": "CORROBORATED",
+            "reasoning": "Multiple independent outlets confirm parliament approved the bill.",
+            "contradictions": [],
+            "_llm_model": "openai/gpt-oss-20b",
+            "_llm_provider": "groq",
+        }
+
+    monkeypatch.setattr(SamacharLLMClient, "complete_json", staticmethod(fake_complete_corroborated))
+    res = await backend_main.VettingService.cross_verify_claims(
+        "Officials confirmed parliament approved the policy bill today.",
+        "Parliament approves policy bill",
+    )
+    assert res["verification_status"] == "VERIFIED"
+    assert res["verdict"] == "CORROBORATED"
+    assert res["verification_method"] == "llm_claim_reasoning:groq"
+    assert res["score"] >= 85
+
+    async def fake_complete_contradicted(**kwargs):
+        return {
+            "agreement_score": 15,
+            "verdict": "CONTRADICTED",
+            "reasoning": "External reports show the bill was rejected, not approved.",
+            "contradictions": ["Bill status reported as approved vs rejected"],
+            "_llm_model": "openai/gpt-oss-20b",
+            "_llm_provider": "groq",
+        }
+
+    monkeypatch.setattr(SamacharLLMClient, "complete_json", staticmethod(fake_complete_contradicted))
+    contradicted = await backend_main.VettingService.cross_verify_claims(
+        "Officials confirmed parliament approved the policy bill today.",
+        "Parliament approves policy bill",
+    )
+    assert contradicted["verification_status"] == "CONTRADICTED"
+    assert contradicted["score"] <= 40
+    assert contradicted["contradictions"] == ["Bill status reported as approved vs rejected"]
+
+
+def test_extract_article_content_uses_trafilatura_and_falls_back(monkeypatch):
+    from bs4 import BeautifulSoup
+    import trafilatura
+
+    raw_html = """
+    <html><body>
+      <nav>Home Sign In Subscribe</nav>
+      <article><p>Markets rallied broadly today after steady macro numbers and strong earnings across major sectors. Analysts noted broad institutional participation through the close of trade.</p></article>
+    </body></html>
+    """
+    soup = BeautifulSoup(raw_html, "html.parser")
+    text = backend_main.ScrapingService.extract_article_content(soup, raw_html=raw_html)
+    assert "Markets rallied broadly today" in text or len(text) > 100
+
+    # Force trafilatura to return None and ensure BeautifulSoup fallback works
+    monkeypatch.setattr(trafilatura, "extract", lambda *a, **kw: None)
+    soup_fb = BeautifulSoup(raw_html, "html.parser")
+    fb_text = backend_main.ScrapingService.extract_article_content(soup_fb, raw_html=raw_html)
+    assert "Markets rallied broadly today" in fb_text
+    assert "Subscribe" not in fb_text

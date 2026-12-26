@@ -99,22 +99,38 @@ class STTClient:
                 detail=f"Unsupported audio format '{ext or 'unknown'}'. Supported: MP3, WAV, M4A, WEBM, OGG, FLAC.",
             )
 
-        content_bytes = await audio.read()
-        if not content_bytes:
-            raise HTTPException(status_code=422, detail="Uploaded audio file is empty.")
-        if len(content_bytes) > self.max_upload_bytes:
-            raise HTTPException(status_code=413, detail="Uploaded audio file exceeds the 25 MB size limit.")
+        import tempfile
 
-        content_type = (audio.content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
-        files = {"audio": (filename, content_bytes, content_type or "application/octet-stream")}
-
+        chunk_size = 256 * 1024
+        total_bytes = 0
+        tmp_path: Optional[Path] = None
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.post(f"{self.base_url}/api/v1/transcribe", files=files)
+            with tempfile.NamedTemporaryFile(prefix="samachar_stt_", suffix=ext, delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+                while True:
+                    chunk = await audio.read(chunk_size)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > self.max_upload_bytes:
+                        raise HTTPException(status_code=413, detail="Uploaded audio file exceeds the 25 MB size limit.")
+                    tmp.write(chunk)
+
+            if total_bytes == 0:
+                raise HTTPException(status_code=422, detail="Uploaded audio file is empty.")
+
+            content_type = (audio.content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+            with open(tmp_path, "rb") as audio_stream:
+                files = {"audio": (filename, audio_stream, content_type or "application/octet-stream")}
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post(f"{self.base_url}/api/v1/transcribe", files=files)
         except httpx.TimeoutException as exc:
             raise HTTPException(status_code=504, detail="Speech-to-Text service timed out.") from exc
         except httpx.RequestError as exc:
             raise HTTPException(status_code=503, detail="Speech-to-Text service is currently unavailable.") from exc
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
 
         try:
             payload = resp.json()
