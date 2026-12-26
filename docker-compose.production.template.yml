@@ -1,0 +1,66 @@
+services:
+  samachar-backend:
+    image: bhiv/samachar-backend:IMG_TAG
+    container_name: samachar_backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8038:8000"
+    env_file:
+      - ./unified_tools_backend/.env
+    environment:
+      - ENVIRONMENT=production
+      - OUTPUT_STORAGE_ROOT=/var/lib/samachar/output
+      - GUPTACHAR_STORAGE_ROOT=/var/lib/samachar/output_guptachar
+      - SAMACHAR_REPLAY_DB_PATH=/var/lib/samachar/replay/replay_store.db
+      - SAMACHAR_UPLOAD_TEMP_DIR=/var/lib/samachar/upload-tmp
+    volumes:
+      - samachar_output:/var/lib/samachar/output
+      - samachar_guptachar:/var/lib/samachar/output_guptachar
+      - samachar_upload_tmp:/var/lib/samachar/upload-tmp
+      - samachar_replay:/var/lib/samachar/replay
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - samachar_network
+
+  samachar-frontend:
+    image: bhiv/samachar-frontend:IMG_TAG
+    container_name: samachar_frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3013:3000"
+    env_file:
+      - ./blackhole-frontend/.env.production
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - BACKEND_INTERNAL_URL=http://samachar-backend:8000
+    depends_on:
+      samachar-backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/', (r) => {process.exit(r.statusCode < 500 ? 0 : 1)}).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    networks:
+      - samachar_network
+
+volumes:
+  samachar_output:
+    driver: local
+  samachar_guptachar:
+    driver: local
+  samachar_upload_tmp:
+    driver: local
+  samachar_replay:
+    driver: local
+
+networks:
+  samachar_network:
+    driver: bridge
