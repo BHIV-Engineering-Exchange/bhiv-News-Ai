@@ -5,7 +5,7 @@ services:
       dockerfile: unified_tools_backend/Dockerfile
     container_name: samachar_backend_local
     ports:
-      - "8038:8000"
+      - "8039:8000"
     env_file:
       - ./unified_tools_backend/.env
     environment:
@@ -35,7 +35,7 @@ services:
       dockerfile: Dockerfile
       args:
         - BACKEND_INTERNAL_URL=http://samachar-backend:8000
-        - NEXT_PUBLIC_API_URL=http://localhost:8038
+        - NEXT_PUBLIC_API_URL=http://localhost:8039
         - NEXT_PUBLIC_AUTH_API_URL=http://localhost:8080
         - NEXT_PUBLIC_AUTH_LAUNCHER_URL=http://localhost:5173
         - NEXT_PUBLIC_BHIV_APP_KEY=samachar

@@ -175,7 +175,7 @@ jobs:
 
               SAMACHAR_BE_HEALTH=0
               BE_STATUS=$(docker inspect --format='{{.State.Health.Status}}' samachar_backend 2>/dev/null || echo "missing")
-              if [ "$BE_STATUS" = "healthy" ] && curl -sf http://127.0.0.1:8038/health > /dev/null; then
+              if [ "$BE_STATUS" = "healthy" ] && curl -sf http://127.0.0.1:8039/health > /dev/null; then
                 SAMACHAR_BE_HEALTH=1
               fi
 
@@ -288,7 +288,7 @@ jobs:
 
                 SAMACHAR_BE_HEALTH=0
                 BE_STATUS=$(docker inspect --format='{{.State.Health.Status}}' samachar_backend 2>/dev/null || echo "missing")
-                if [ "$BE_STATUS" = "healthy" ] && curl -sf http://127.0.0.1:8038/health > /dev/null; then
+                if [ "$BE_STATUS" = "healthy" ] && curl -sf http://127.0.0.1:8039/health > /dev/null; then
                   SAMACHAR_BE_HEALTH=1
                 fi
 

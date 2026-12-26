@@ -4,7 +4,7 @@ services:
     container_name: samachar_backend
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8038:8000"
+      - "127.0.0.1:8039:8000"
     env_file:
       - ./unified_tools_backend/.env
     environment:

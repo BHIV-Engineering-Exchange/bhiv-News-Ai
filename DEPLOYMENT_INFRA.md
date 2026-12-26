@@ -4,8 +4,8 @@
 
 - `unified_tools_backend/Dockerfile` — Python 3.11 FastAPI/Uvicorn container (builds from repo root so `intelligence_query/` and `truth_intelligence/` are included, runs as non-root `samachar` with `--workers 1` and `/var/lib/samachar/*` storage).
 - `blackhole-frontend/Dockerfile` — Node 20 Next.js 14 production container (runs Prisma Client generation, Next.js production build, and serves on port `3000` as non-root `nextjs`).
-- `docker-compose.yml` — Local Docker Compose stack (`samachar-backend` on `8038:8000`, `samachar-frontend` on `3013:3000`).
-- `docker-compose.production.template.yml` — Production Compose template (`IMG_TAG` placeholder, binds `127.0.0.1:8038:8000` and `127.0.0.1:3013:3000` behind Nginx, persistent named volumes for `OutputStore`, `Guptachar`, upload temp, and `ReplayStore`).
+- `docker-compose.yml` — Local Docker Compose stack (`samachar-backend` on `8039:8000`, `samachar-frontend` on `3013:3000`).
+- `docker-compose.production.template.yml` — Production Compose template (`IMG_TAG` placeholder, binds `127.0.0.1:8039:8000` and `127.0.0.1:3013:3000` behind Nginx, persistent named volumes for `OutputStore`, `Guptachar`, upload temp, and `ReplayStore`).
 - `.github/workflows/cicd.yml` — 4-stage CI/CD pipeline (`validate` → `build` → `deploy` → `rollback`) on `push` to `main`.
 - `deploy/vm/nginx-samachar.conf` — Host Nginx reverse proxy config for `https://samachar.blackholeinfiverse.com`.
 
