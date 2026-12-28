@@ -71,7 +71,7 @@ class EntityExtractor:
     def __init__(self):
         #3
         self.nlp = self._load_nlp_model()
-        self.has_ner = "ner" in getattr(self.nlp, "pipe_names", ())
+        self.has_ner = "ner" in (getattr(self.nlp, "pipe_names", None) or ())
 
     @staticmethod
     def _load_nlp_model():

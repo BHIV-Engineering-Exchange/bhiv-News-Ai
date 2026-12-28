@@ -90,18 +90,22 @@ def test_entity_extractor_preserves_genuine_textual_date_and_rejects_metadata_la
         "publication_date": "December 15, 2026",
     })
     assert out["metadata"]["publication_date"] == "December 15, 2026"
-    if "ner" in getattr(nis.extractor.nlp, "pipe_names", ()):
+    if "ner" in (getattr(nis.extractor.nlp, "pipe_names", None) or ()):
         assert "December 12, 2026" in out["validated_entities"]["dates"], (
             f"Genuine content date missing: {out['validated_entities']['dates']}"
         )
         assert "December 15, 2026" not in out["validated_entities"]["dates"], (
             f"Metadata date leaked alongside genuine content date: {out['validated_entities']['dates']}"
         )
+    else:
+        assert out["validated_entities"]["dates"] == [], (
+            f"No NER component is active; dates must remain empty: {out['validated_entities']['dates']}"
+        )
 
 
 def test_ner_evaluation_metrics_on_public_news(cases_by_subset):
     nis = NewsIntelligenceService()
-    if "ner" not in getattr(nis.extractor.nlp, "pipe_names", ()):
+    if "ner" not in (getattr(nis.extractor.nlp, "pipe_names", None) or ()):
         pytest.skip("spaCy trained NER model (e.g. en_core_web_sm) not installed in this environment")
 
     loc_pairs, org_pairs, date_pairs = [], [], []
@@ -197,7 +201,7 @@ def test_def_ner_02_mixed_case_orgs_and_deduplication():
 
 def test_def_ner_02_live_spacy_acronyms():
     extractor = EntityExtractor()
-    if "ner" not in getattr(extractor.nlp, "pipe_names", ()):
+    if "ner" not in (getattr(extractor.nlp, "pipe_names", None) or ()):
         pytest.skip("spaCy trained NER model not installed in this environment")
 
     text = "The RBI, BCCI, ICC, UN, EU, and IMF met with Microsoft while BREAKING and XYZ appeared."
@@ -215,6 +219,41 @@ def test_entity_extractor_graceful_when_spacy_unavailable(monkeypatch):
 
     monkeypatch.setattr(ee_mod, "spacy", None)
     extractor = ee_mod.EntityExtractor()
+    assert extractor.has_ner is False
+    result = extractor.extract("RBI and UN met in Delhi on December 24, 2026.")
+    assert result == {"names": [], "organizations": [], "locations": [], "dates": []}
+
+
+def test_entity_extractor_spacy_blank_english_fallback(monkeypatch):
+    import analysis.entity_extractor as ee_mod
+
+    class _FakeBlankDoc:
+        ents = ()
+
+    class _FakeBlankNlp:
+        pipe_names = []
+
+        def __call__(self, _text: str):
+            return _FakeBlankDoc()
+
+    def _missing_model(_name: str):
+        raise OSError("model not installed")
+
+    if ee_mod.spacy is not None:
+        monkeypatch.setattr(ee_mod.spacy, "load", _missing_model)
+    else:
+        fake_spacy = type(
+            "_FakeSpacy",
+            (),
+            {
+                "load": staticmethod(_missing_model),
+                "blank": staticmethod(lambda _lang: _FakeBlankNlp()),
+            },
+        )()
+        monkeypatch.setattr(ee_mod, "spacy", fake_spacy)
+
+    extractor = ee_mod.EntityExtractor()
+    assert extractor.nlp.pipe_names == []
     assert extractor.has_ner is False
     result = extractor.extract("RBI and UN met in Delhi on December 24, 2026.")
     assert result == {"names": [], "organizations": [], "locations": [], "dates": []}
