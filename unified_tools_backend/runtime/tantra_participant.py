@@ -44,6 +44,7 @@ from runtime.guptachar_boundary import (
     append_guptachar_audit_event,
     execute_guptachar_query,
     project_public_query_response,
+    require_guptachar_tenant,
 )
 from runtime.output_store import OutputNotFoundError, OutputStore
 
@@ -297,7 +298,10 @@ CAPABILITY_CATALOG: Dict[str, Dict[str, Any]] = {
             "required_roles": ["ecosystem-reader"],
             "allowed_consumers": ["*"],
         },
-        "inputs": [{"name": "workload_type", "type": "string", "required": True}],
+        "inputs": [
+            {"name": "workload_type", "type": "string", "required": True},
+            {"name": "allow_quantum", "type": "boolean", "required": False},
+        ],
         "outputs": [{"name": "bridge_status", "type": "string"}, {"name": "samachar_trace_id", "type": "string"}],
         "provenance": {"owner": "samachar", "classification": "public"},
     },
@@ -482,6 +486,7 @@ def _authorize_guptachar_clearance(
         )
         raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
 
+    require_guptachar_tenant(claims)
     return claims
 
 
@@ -643,6 +648,10 @@ def create_tantra_router(manual_service_cls: Any, verifier: Optional[SarathiToke
 
         if capability_id == "cap-samachar-quantum-bridge":
             qb_payload = dict(params.get("quantum_request") if isinstance(params.get("quantum_request"), dict) else params)
+            allow_quantum = params.get("allow_quantum", qb_payload.get("allow_quantum", True))
+            if allow_quantum is not True:
+                raise HTTPException(status_code=422, detail="Quantum Bridge capability requires allow_quantum=true")
+            qb_payload.pop("allow_quantum", None)
             qb_payload.pop("capability_id", None)
             qb_payload.pop("purpose", None)
             qb_payload.pop("application_id", None)
@@ -691,7 +700,7 @@ def create_tantra_router(manual_service_cls: Any, verifier: Optional[SarathiToke
             canonical = manual_service_cls().process(
                 content=text,
                 source=source_name,
-                access_scope=("guptachar", actor, source_type, str(truth_level), str(geo or "")),
+                access_scope=("guptachar", principal["tenant_id"], actor, source_type, str(truth_level), str(geo or "")),
             )
             gup_trace_id = f"GUP-{uuid.uuid4()}"
             canonical["trace_id"] = gup_trace_id
@@ -704,6 +713,7 @@ def create_tantra_router(manual_service_cls: Any, verifier: Optional[SarathiToke
                 "truth_level": truth_level,
                 "geo": geo,
                 "ingested_by": actor,
+                "tenant_id": principal["tenant_id"],
             }
             canonical["execution_domain"] = "CLASSICAL_INTELLIGENCE"
             input_fp = canonical.get("provenance", {}).get("input_fingerprint") or (

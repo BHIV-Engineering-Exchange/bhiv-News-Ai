@@ -108,6 +108,19 @@ GUPTACHAR_JWT_PUBLIC_KEY=<SET_PEM_PUBLIC_KEY>
 # VISION_RUNTIME_URL=<SET_IF_VISION_DEPLOYED>
 ```
 
+The deployed inbound participant contract uses `POST /api/v1/tantra/execute`.
+Send the Sarathi Bearer token with matching `trace_id`, `execution_id` and
+`cet_hash`. The `workload` object selects the capability. The proposed
+`/workload` route has no handler in Samachar.
+
+For `cap-samachar-quantum-bridge`, set `workload.allow_quantum` to `true`
+and supply the canonical Quantum Bridge request fields inline or under
+`workload.quantum_request`. Existing calls that select this capability and
+omit the flag continue to use the canonical bridge. Eligibility and the
+request's classical fallback policy govern execution. Restricted Guptachar
+capabilities require a separate `X-Guptachar-Authorization` token with the
+requested permission and a `tenant_id` claim.
+
 ---
 
 ## 3. Frontend Service Deployment (`blackhole-frontend/`)

@@ -258,6 +258,7 @@ def test_guptachar_set_b_enforces_rs256_and_writes_audit_log(isolated_runtime, m
     valid_rs256 = jwt.encode(
         {
             "sub": "gup-rs256-analyst",
+            "tenant_id": "tenant-a",
             "iss": "https://auth.bhiv.test",
             "aud": "guptachar-api",
             "permissions": ["guptachar:ingest", "guptachar:query", "guptachar:retrieve"],

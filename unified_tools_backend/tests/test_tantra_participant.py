@@ -105,6 +105,7 @@ def _sign_guptachar(keys, *, sub="agent-1", permissions=None):
     now = datetime.now(timezone.utc)
     claims = {
         "sub": sub,
+        "tenant_id": "tenant-a",
         "iss": "guptachar-auth",
         "aud": "guptachar-api",
         "iat": now,
@@ -248,6 +249,7 @@ def test_tantra_public_manual_ingest_and_quantum_bridge_fallback(tantra_keys):
         json={
             "workload": {
                 "capability_id": "cap-samachar-quantum-bridge",
+                "allow_quantum": True,
                 "workload_type": "SAMACHAR_SIGNAL_RANKING",
                 "signals": [{"signal_id": "sig-1", "weight": 0.9}],
                 "classical_fallback_acceptable": True,
@@ -268,7 +270,7 @@ def test_tantra_public_manual_ingest_and_quantum_bridge_fallback(tantra_keys):
         json={
             "workload": {
                 "capability_id": "cap-samachar-quantum-bridge",
-                "workload_type": "signal_ranking",
+                "workload_type": "SAMACHAR_SIGNAL_RANKING",
                 "source_trace_id": "GUP-12345",
             },
             "trace_id": t3,
@@ -392,3 +394,22 @@ def test_tantra_guptachar_dual_auth_and_redaction(tantra_keys):
     assert audit_file.exists()
     audit_lines = audit_file.read_text(encoding="utf-8").strip().splitlines()
     assert len(audit_lines) >= 5
+
+def test_tantra_quantum_opt_out_skips_canonical_bridge(tantra_keys, monkeypatch):
+    def unexpected_bridge():
+        pytest.fail("Quantum Bridge started despite an explicit opt-out")
+
+    monkeypatch.setattr("runtime.tantra_participant.QuantumBridgeService", unexpected_bridge)
+    token, trace_id, execution_id, cet_hash = _sign_sarathi(tantra_keys)
+    response = TestClient(app).post(
+        "/api/v1/tantra/execute",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "workload": {"capability_id": "cap-samachar-quantum-bridge", "allow_quantum": False},
+            "trace_id": trace_id,
+            "execution_id": execution_id,
+            "cet_hash": cet_hash,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Quantum Bridge capability requires allow_quantum=true"

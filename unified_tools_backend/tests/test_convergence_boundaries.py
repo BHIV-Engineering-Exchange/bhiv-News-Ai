@@ -70,7 +70,7 @@ def image_boundary(monkeypatch, payload):
     return TestClient(main.app), vision, bucket_factory
 
 
-def post_image(client, filename="sample.png", contents=b"sample"):
+def upload_auth_headers():
     token = jwt.encode(
         {
             "user_id": "usr_assurance",
@@ -83,10 +83,14 @@ def post_image(client, filename="sample.png", contents=b"sample"):
         get_jwt_secret(),
         algorithm="HS256",
     )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def post_image(client, filename="sample.png", contents=b"sample"):
     return client.post(
         "/api/v1/intelligence/image",
         files={"image": (filename, contents, "image/png")},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=upload_auth_headers(),
     )
 
 
@@ -178,6 +182,14 @@ def test_specialist_upload_formats_are_explicitly_rejected(image_boundary, exten
     assert response.status_code == 415
     assert response.json()["error"]["code"] == "SPECIALIST_FORMAT_UNSUPPORTED"
     vision.process.assert_not_called()
+
+    document = client.post(
+        "/api/ingest",
+        files={"file": (f"sample{extension}", b"sample", "application/octet-stream")},
+        headers=upload_auth_headers(),
+    )
+    assert document.status_code == 415
+    assert "specialist ingestion pipeline" in document.text
 
 
 def test_oversize_image_cleans_up_partial_upload(image_boundary, monkeypatch, tmp_path):
