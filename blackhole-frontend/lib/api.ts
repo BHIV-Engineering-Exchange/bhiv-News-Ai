@@ -90,6 +90,7 @@ export async function checkBackendHealth(): Promise<boolean> {
         'Content-Type': 'application/json',
         'ngrok-skip-browser-warning': 'true',
       },
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
     })
 
     if (!response.ok) {

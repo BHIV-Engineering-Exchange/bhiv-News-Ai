@@ -3,7 +3,7 @@ print("BUCKET CLIENT LOADED FROM:", analysis.bucket_client.__file__, flush=True)
 import traceback
 import logging
 
-from fastapi import APIRouter, FastAPI, HTTPException, UploadFile, File, Form, Depends, Security, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, UploadFile, File, Form, Depends, Security, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import JSONResponse
@@ -6301,14 +6301,20 @@ from database import get_db, DatabaseManager
 # scraped_news_db: List[ScrapedNewsItem] = []
 
 @app.get("/api/scraped-news", dependencies=[Depends(require_read_access)])
-async def get_scraped_news(db: DatabaseManager = Depends(get_db)):
-    """Get all scraped news articles"""
+async def get_scraped_news(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: DatabaseManager = Depends(get_db),
+):
+    """Get scraped news articles with bounded pagination"""
     try:
-        news_items = db.get_scraped_news()
+        news_items = db.get_scraped_news(limit=limit, offset=offset)
         return {
             "success": True,
             "data": news_items,
-            "count": len(news_items)
+            "count": len(news_items),
+            "limit": limit,
+            "offset": offset,
         }
     except Exception as e:
         return {

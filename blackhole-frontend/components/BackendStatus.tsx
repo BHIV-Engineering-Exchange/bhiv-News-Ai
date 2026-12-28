@@ -68,24 +68,26 @@ export default function BackendStatus({ status, onRetry }: BackendStatusProps) {
             Please start the backend to use the unified workflow.
           </p>
           
-          {/* Instructions */}
-          <div className="bg-black/30 rounded-lg p-4 mb-4">
-            <h5 className="text-white font-medium mb-2 flex items-center">
-              <Terminal className="w-4 h-4 mr-2" />
-              Start Backend Server:
-            </h5>
-            <div className="space-y-2 text-sm font-mono">
-              <div className="text-gray-300">
-                <span className="text-gray-500">1.</span> cd unified_tools_backend
-              </div>
-              <div className="text-gray-300">
-                <span className="text-gray-500">2.</span> pip install -r requirements.txt
-              </div>
-              <div className="text-gray-300">
-                <span className="text-gray-500">3.</span> python -m uvicorn main:app --reload --port 8000
+          {/* Instructions (development only) */}
+          {process.env.NODE_ENV !== 'production' && (
+            <div className="bg-black/30 rounded-lg p-4 mb-4">
+              <h5 className="text-white font-medium mb-2 flex items-center">
+                <Terminal className="w-4 h-4 mr-2" />
+                Start Backend Server (Local Dev):
+              </h5>
+              <div className="space-y-2 text-sm font-mono">
+                <div className="text-gray-300">
+                  <span className="text-gray-500">1.</span> cd unified_tools_backend
+                </div>
+                <div className="text-gray-300">
+                  <span className="text-gray-500">2.</span> pip install -r requirements.txt
+                </div>
+                <div className="text-gray-300">
+                  <span className="text-gray-500">3.</span> python -m uvicorn main:app --reload --port 8000
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Expected URLs */}
           <div className="bg-black/30 rounded-lg p-4 mb-4">

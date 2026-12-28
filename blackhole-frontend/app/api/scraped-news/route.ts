@@ -1,6 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
-import prisma from '@/lib/prisma'
 import { bhivAuthErrorResponse, verifyBhivApiRequest } from '@/lib/bhivServerAuth'
+
+function getInternalBackendUrl(): string {
+  const candidate = (
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.API_BASE_URL ||
+    'http://127.0.0.1:8000'
+  ).replace(/\/$/, '')
+  return candidate
+}
+
+function buildForwardHeaders(request: NextRequest): HeadersInit {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  }
+  const auth = request.headers.get('authorization')
+  if (auth) headers['Authorization'] = auth
+  const cookie = request.headers.get('cookie')
+  if (cookie) headers['Cookie'] = cookie
+  return headers
+}
 
 export async function GET(request: NextRequest) {
   const auth = verifyBhivApiRequest(request, { requireRealUser: false })
@@ -9,14 +28,33 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const articles = await prisma.scrapedNews.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 100
+    const { searchParams } = new URL(request.url)
+    const params = new URLSearchParams()
+    const limit = searchParams.get('limit')
+    const offset = searchParams.get('offset')
+    if (limit) params.set('limit', limit)
+    if (offset) params.set('offset', offset)
+
+    const qs = params.toString()
+    const targetUrl = `${getInternalBackendUrl()}/api/scraped-news${qs ? `?${qs}` : ''}`
+    const upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: buildForwardHeaders(request),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
     })
-    return NextResponse.json({ success: true, data: articles })
+
+    const data = await upstream.json().catch(() => ({
+      success: false,
+      message: 'Invalid backend response',
+    }))
+    return NextResponse.json(data, { status: upstream.status })
   } catch (error) {
-    console.error('Failed to load articles:', error)
-    return NextResponse.json({ success: false, message: 'Failed to load articles' }, { status: 500 })
+    console.error('Failed to load articles from backend:', error)
+    return NextResponse.json(
+      { success: false, message: 'Failed to load articles' },
+      { status: 502 }
+    )
   }
 }
 
@@ -32,50 +70,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Invalid payload' }, { status: 400 })
     }
 
-    const article = await prisma.scrapedNews.upsert({
-      where: { url: body.url },
-      update: {
-        title: body.title,
-        description: body.description,
-        source: body.source,
-        category: body.category,
-        imageUrl: body.imageUrl,
-        publishedAt: body.publishedAt,
-        readTime: body.readTime,
-        scrapedAt: body.scrapedAt,
-        scrapedData: body.scrapedData,
-        summary: body.summary,
-        insights: body.insights,
-        relatedVideos: body.relatedVideos,
-        storedAt: new Date().toISOString(),
-        userId: auth.user?.userId ?? null,
-        tenantId: auth.user?.tenantId ?? null,
-      },
-      create: {
-        customId: body.id,
-        title: body.title,
-        description: body.description,
-        url: body.url,
-        source: body.source,
-        category: body.category,
-        imageUrl: body.imageUrl,
-        publishedAt: body.publishedAt,
-        readTime: body.readTime,
-        scrapedAt: body.scrapedAt,
-        scrapedData: body.scrapedData,
-        summary: body.summary,
-        insights: body.insights,
-        relatedVideos: body.relatedVideos,
-        storedAt: new Date().toISOString(),
-        userId: auth.user?.userId ?? null,
-        tenantId: auth.user?.tenantId ?? null,
-      }
+    const upstream = await fetch(`${getInternalBackendUrl()}/api/scraped-news`, {
+      method: 'POST',
+      headers: buildForwardHeaders(request),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
     })
 
-    return NextResponse.json({ success: true, data: article })
+    const data = await upstream.json().catch(() => ({
+      success: false,
+      message: 'Invalid backend response',
+    }))
+    return NextResponse.json(data, { status: upstream.status })
   } catch (error) {
-    console.error('Failed to store article:', error)
-    return NextResponse.json({ success: false, message: 'Failed to store article' }, { status: 500 })
+    console.error('Failed to store article via backend:', error)
+    return NextResponse.json(
+      { success: false, message: 'Failed to store article' },
+      { status: 502 }
+    )
   }
 }
 
@@ -88,18 +100,29 @@ export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
-
     if (!id) {
       return NextResponse.json({ success: false, message: 'Article ID required' }, { status: 400 })
     }
 
-    await prisma.scrapedNews.delete({
-      where: { customId: id }
-    })
+    const upstream = await fetch(
+      `${getInternalBackendUrl()}/api/scraped-news?id=${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: buildForwardHeaders(request),
+        signal: AbortSignal.timeout(8000),
+      }
+    )
 
-    return NextResponse.json({ success: true, message: 'Article deleted' })
+    const data = await upstream.json().catch(() => ({
+      success: false,
+      message: 'Invalid backend response',
+    }))
+    return NextResponse.json(data, { status: upstream.status })
   } catch (error) {
-    console.error('Failed to delete article:', error)
-    return NextResponse.json({ success: false, message: 'Failed to delete article' }, { status: 500 })
+    console.error('Failed to delete article via backend:', error)
+    return NextResponse.json(
+      { success: false, message: 'Failed to delete article' },
+      { status: 502 }
+    )
   }
 }
