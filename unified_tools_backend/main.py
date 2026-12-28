@@ -6467,6 +6467,10 @@ def _log_ingestion_failure(
 # Samachar -> SVACS Vision Intelligence Endpoint
 # ==========================================================
 
+SPECIALIST_UPLOAD_EXTENSIONS = {".cad", ".dwg", ".dxf", ".tls", ".las"}
+SPECIALIST_UPLOAD_MESSAGE = "CAD and point-cloud formats require a specialist ingestion pipeline."
+
+
 @app.post("/api/v1/intelligence/image", dependencies=[Depends(require_real_user)])
 async def ingest_image_intelligence(
     request: Request,
@@ -6498,7 +6502,8 @@ async def ingest_image_intelligence(
         "image/webp",
     }
 
-    if image.content_type not in allowed_content_types:
+    specialist_format = Path(image.filename or "").suffix.lower() in SPECIALIST_UPLOAD_EXTENSIONS
+    if specialist_format or image.content_type not in allowed_content_types:
         _log_ingestion_failure(
             endpoint="/api/v1/intelligence/image",
             request_id=request_id,
@@ -6510,42 +6515,43 @@ async def ingest_image_intelligence(
         return _governed_error_response(
             trace_id=request_trace_id,
             status_code=415,
-            error_code="UNSUPPORTED_IMAGE_TYPE",
-            message="Unsupported image type. Allowed types: JPEG, PNG, WEBP.",
+            error_code="SPECIALIST_FORMAT_UNSUPPORTED" if specialist_format else "UNSUPPORTED_IMAGE_TYPE",
+            message=SPECIALIST_UPLOAD_MESSAGE if specialist_format else "Unsupported image type. Allowed types: JPEG, PNG, WEBP.",
             stage="image_ingestion",
             failed_step="Input Validation",
             source_type="image",
         )
 
     try:
-        chunks = []
-        total_bytes = 0
-        chunk_size = 256 * 1024
-        while True:
-            chunk = await image.read(chunk_size)
-            if not chunk:
-                break
-            total_bytes += len(chunk)
-            if total_bytes > MAX_IMAGE_BYTES:
-                _log_ingestion_failure(
-                    endpoint="/api/v1/intelligence/image",
-                    request_id=request_id,
-                    input_type="image",
-                    trace_id=request_trace_id,
-                    validation_result="failed",
-                    processing_time_ms=int((time.perf_counter() - started_at) * 1000),
-                )
-                return _governed_error_response(
-                    trace_id=request_trace_id,
-                    status_code=413,
-                    error_code="IMAGE_TOO_LARGE",
-                    message=f"Image size exceeds {MAX_IMAGE_BYTES // (1024 * 1024)}MB limit.",
-                    stage="image_ingestion",
-                    failed_step="Size Validation",
-                    source_type="image",
-                )
-            chunks.append(chunk)
-        image_bytes = b"".join(chunks)
+        filename = image.filename or "uploaded_image"
+        try:
+            stored_upload = await LargeFileHandler.store_upload(
+                upload=image, filename=filename, max_size=MAX_IMAGE_BYTES
+            )
+        except DocumentLimitExceeded:
+            _log_ingestion_failure(
+                endpoint="/api/v1/intelligence/image",
+                request_id=request_id,
+                input_type="image",
+                trace_id=request_trace_id,
+                validation_result="failed",
+                processing_time_ms=int((time.perf_counter() - started_at) * 1000),
+            )
+            return _governed_error_response(
+                trace_id=request_trace_id,
+                status_code=413,
+                error_code="IMAGE_TOO_LARGE",
+                message=f"Uploaded image exceeds the {MAX_IMAGE_BYTES} byte limit",
+                stage="image_ingestion",
+                failed_step="Input Validation",
+                source_type="image",
+            )
+
+        image_path = Path(stored_upload.file_path)
+        try:
+            image_bytes = image_path.read_bytes()
+        finally:
+            image_path.unlink(missing_ok=True)
 
         if not image_bytes:
             _log_ingestion_failure(
@@ -6561,25 +6567,6 @@ async def ingest_image_intelligence(
                 status_code=400,
                 error_code="EMPTY_IMAGE_INPUT",
                 message="Uploaded image is empty",
-                stage="image_ingestion",
-                failed_step="Input Validation",
-                source_type="image",
-            )
-
-        if len(image_bytes) > MAX_IMAGE_BYTES:
-            _log_ingestion_failure(
-                endpoint="/api/v1/intelligence/image",
-                request_id=request_id,
-                input_type="image",
-                trace_id=request_trace_id,
-                validation_result="failed",
-                processing_time_ms=int((time.perf_counter() - started_at) * 1000),
-            )
-            return _governed_error_response(
-                trace_id=request_trace_id,
-                status_code=413,
-                error_code="IMAGE_TOO_LARGE",
-                message=f"Uploaded image exceeds the {MAX_IMAGE_BYTES} byte limit",
                 stage="image_ingestion",
                 failed_step="Input Validation",
                 source_type="image",
@@ -7043,6 +7030,9 @@ async def ingest_file(file: UploadFile = File(...)):
     filename = file.filename
     if not filename:
         raise HTTPException(status_code=400, detail="Filename is missing")
+
+    if Path(filename).suffix.lower() in SPECIALIST_UPLOAD_EXTENSIONS:
+        raise HTTPException(status_code=415, detail=SPECIALIST_UPLOAD_MESSAGE)
 
     file_path = None
 
@@ -8134,6 +8124,7 @@ async def query_guptachar_sensitive(
         query_dict,
         public_only=False,
         registry=request.registry,
+        tenant_id=user.get("tenant_id"),
     )
     result["boundary"] = "guptachar"
     result["public_only"] = False
@@ -8159,7 +8150,7 @@ async def get_guptachar_record(
     clean_trace_id = (trace_id or "").strip()
     service = GuptacharGovernanceService()
     try:
-        result, manifest = service.get_record(clean_trace_id)
+        result, manifest = service.get_record(clean_trace_id, tenant_id=user.get("tenant_id"))
         append_guptachar_audit_event(
             actor=str(user.get("sub") or user.get("user_id") or "guptachar_actor"),
             role=str(user.get("role") or "guptachar"),

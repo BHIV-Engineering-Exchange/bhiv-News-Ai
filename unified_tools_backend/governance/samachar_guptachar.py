@@ -180,15 +180,17 @@ class GuptacharGovernanceService:
 
         with self._ledger_lock:
             rows = self._load_ledger_locked()
-            rows.append({**record_for_routing, "trace_id": trace_id, "boundary": "guptachar"})
+            rows.append({**record_for_routing, "trace_id": trace_id, "boundary": "guptachar",
+                         "tenant_id": canonical["actor"]["tenant_id"]})
             self._save_ledger_locked(rows)
 
         return canonical
 
-    def get_record(self, trace_id: str) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    def get_record(self, trace_id: str, *, tenant_id: Optional[str]) -> tuple[Dict[str, Any], Dict[str, Any]]:
         result, manifest = self.output_store.read_by_trace_id(trace_id)
-        if result.get("boundary") != "guptachar":
-            raise PermissionError("Record does not belong to Guptachar boundary")
+        if (result.get("boundary") != "guptachar" or not tenant_id
+                or (result.get("actor") or {}).get("tenant_id") != tenant_id):
+            raise PermissionError("Guptachar access denied")
         return result, manifest
 
     def query(
@@ -198,6 +200,7 @@ class GuptacharGovernanceService:
         public_only: bool,
         include_registry_dir: Optional[str] = None,
         registry: str = "demo",
+        tenant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Query Samachar/Guptachar intelligence strictly enforcing public_only on public paths.
@@ -207,7 +210,8 @@ class GuptacharGovernanceService:
 
         if not public_only:
             with self._ledger_lock:
-                records.extend(self._load_ledger_locked())
+                records.extend(row for row in self._load_ledger_locked()
+                               if tenant_id and row.get("tenant_id") == tenant_id)
 
         registry_dir = include_registry_dir or str(PROJECT_ROOT / "intelligence_query" / "data")
         events_path = Path(registry_dir) / f"{registry}_intel_events.json"
@@ -222,6 +226,9 @@ class GuptacharGovernanceService:
                 events = events.get("events", [])
             if isinstance(signals, dict):
                 signals = signals.get("signals", [])
+            if not public_only:
+                events = [event for event in events if tenant_id and event.get("tenant_id") == tenant_id]
+                signals = [signal for signal in signals if tenant_id and signal.get("tenant_id") == tenant_id]
             records.extend(join_events_signals(events=events, signals=signals))
 
         filtered = filter_events(

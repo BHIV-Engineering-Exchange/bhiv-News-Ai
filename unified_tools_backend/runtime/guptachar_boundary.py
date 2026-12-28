@@ -163,6 +163,8 @@ def _may_read_record(record: Dict[str, Any], principal: Dict[str, Any]) -> bool:
         and classification.get("route") == "guptachar"
         and classification.get("sensitivity_level") == "restricted"
         and classification.get("is_sensitive") is True
+        and bool(principal.get("tenant_id"))
+        and classification.get("tenant_id") == principal["tenant_id"]
         and (classification.get("ingested_by") == principal["sub"] or READ_ANY in principal["permissions"])
     )
 
@@ -229,7 +231,11 @@ def execute_guptachar_query(
     base_dir = _registry_directory(registry, "INTELLIGENCE_QUERY_RESTRICTED_REGISTRIES", data_dir)
     events = _QUERY_ENGINE.load_intel_events(registry=registry, base_dir=base_dir)
     signals = _QUERY_ENGINE.load_signals(registry=registry, base_dir=base_dir)
-    joined = _QUERY_ENGINE.join_events_signals(events, signals) + _persisted_query_rows(principal)
+    tenant_id = principal.get("tenant_id")
+    joined = _QUERY_ENGINE.join_events_signals(
+        [event for event in events if event.get("tenant_id") == tenant_id and tenant_id],
+        [signal for signal in signals if signal.get("tenant_id") == tenant_id and tenant_id],
+    ) + _persisted_query_rows(principal)
     filtered = _QUERY_ENGINE.filter_events(
         joined,
         geo=query.get("geo"),
@@ -357,6 +363,20 @@ def _verify_issuer_token(token: str) -> Optional[Dict[str, Any]]:
     return claims
 
 
+def _has_guptachar_tenant(principal: Dict[str, Any]) -> bool:
+    tenant_id = principal.get("tenant_id")
+    return isinstance(tenant_id, str) and bool(tenant_id.strip())
+
+
+def require_guptachar_tenant(principal: Dict[str, Any]) -> None:
+    if not _has_guptachar_tenant(principal):
+        raise HTTPException(status_code=403, detail="Guptachar tenant required")
+
+
+def _has_guptachar_access(principal: Dict[str, Any], permission: str) -> bool:
+    return permission in principal["permissions"] and _has_guptachar_tenant(principal)
+
+
 def _is_issuer_rs256_configured() -> bool:
     return bool(
         os.getenv("GUPTACHAR_JWT_PUBLIC_KEY", "").strip()
@@ -407,7 +427,7 @@ def require_governed_guptachar_access(permission: str, fallback_clearance_fn):
                 )
                 raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
             request.state.guptachar_principal = claims
-            if permission not in claims["permissions"]:
+            if not _has_guptachar_access(claims, permission):
                 append_guptachar_audit_event(
                     actor=claims.get("sub", "unknown"),
                     role=claims.get("role", "guptachar"),
@@ -421,6 +441,7 @@ def require_governed_guptachar_access(permission: str, fallback_clearance_fn):
 
         try:
             user = fallback_clearance_fn(request=request)
+            require_guptachar_tenant(user)
             return user
         except HTTPException as exc:
             append_guptachar_audit_event(
@@ -452,7 +473,7 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
                 local = verify_token_fn(credentials)
                 claims = {"sub": local.get("sub", "unknown"), "role": "public", "permissions": []}
             request.state.guptachar_principal = claims
-            if permission not in claims["permissions"]:
+            if not _has_guptachar_access(claims, permission):
                 raise HTTPException(status_code=403, detail="Insufficient Guptachar permission")
             return claims
 
@@ -494,7 +515,7 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
         canonical = manual_service_cls().process(
             content=req.text,
             source=req.source_name,
-            access_scope=("guptachar", actor, req.source_type, str(req.truth_level), req.geo or ""),
+            access_scope=("guptachar", principal["tenant_id"], actor, req.source_type, str(req.truth_level), req.geo or ""),
         )
         trace_id = f"GUP-{uuid.uuid4()}"
         canonical["trace_id"] = trace_id
@@ -507,6 +528,7 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
             "truth_level": req.truth_level,
             "geo": req.geo,
             "ingested_by": actor,
+            "tenant_id": principal["tenant_id"],
         }
         canonical["execution_domain"] = "CLASSICAL_INTELLIGENCE"
 
@@ -577,7 +599,7 @@ def create_guptachar_router(verify_token_fn, manual_service_cls) -> APIRouter:
         except OutputNotFoundError:
             raise HTTPException(status_code=404, detail="No Guptachar record")
         if not _may_read_record(payload, principal):
-            raise HTTPException(status_code=404, detail="No Guptachar record")
+            raise HTTPException(status_code=403, detail="Guptachar access denied")
 
         append_guptachar_audit_event(
             actor=principal["sub"],
