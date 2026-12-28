@@ -52,6 +52,7 @@ def issuer_token(issuer_key, monkeypatch):
     def issue(subject="operator", permissions=("ingest", "query", "retrieve"), *, signing_key=issuer_key, claim_overrides=None, **overrides):
         claims = {
             "sub": subject,
+            "tenant_id": "tenant-a",
             "iss": "assurance-issuer",
             "aud": "assurance-audience",
             "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
@@ -203,10 +204,13 @@ def test_permissions_and_record_scope(client, issuer_token):
     read = f"/api/v1/guptachar/intelligence/{trace}"
     assert client.get(read, headers=headers).status_code == 403
     other_headers = {"Authorization": f"Bearer {issuer_token(subject='another-operator')}"}
-    assert client.get(read, headers=other_headers).status_code == 404
+    assert client.get(read, headers=other_headers).status_code == 403
     assert client.post(query, json={"geo": "scope-fixture"}, headers=other_headers).json()["results"] == []
     review_headers = {"Authorization": f"Bearer {issuer_token(subject='reviewer', permissions=('retrieve', 'read:any'))}"}
     assert client.get(read, headers=review_headers).status_code == 200
+    other_tenant = {"Authorization": f"Bearer {issuer_token(permissions=('retrieve', 'query', 'read:any'), tenant_id='tenant-b')}"}
+    assert client.get(read, headers=other_tenant).status_code == 403
+    assert client.post(query, json={"geo": "scope-fixture"}, headers=other_tenant).json()["results"] == []
     wrong_audience = {"Authorization": f"Bearer {issuer_token(aud='another-service')}"}
     assert client.get(read, headers=wrong_audience).status_code == 401
 

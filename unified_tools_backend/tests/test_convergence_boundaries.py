@@ -70,7 +70,7 @@ def image_boundary(monkeypatch, payload):
     return TestClient(main.app), vision, bucket_factory
 
 
-def post_image(client):
+def post_image(client, filename="sample.png", contents=b"sample"):
     token = jwt.encode(
         {
             "user_id": "usr_assurance",
@@ -85,7 +85,7 @@ def post_image(client):
     )
     return client.post(
         "/api/v1/intelligence/image",
-        files={"image": ("sample.png", b"sample", "image/png")},
+        files={"image": (filename, contents, "image/png")},
         headers={"Authorization": f"Bearer {token}"},
     )
 
@@ -169,3 +169,23 @@ def test_partial_upload_is_removed_on_failure(tmp_path, monkeypatch, last_read, 
     with pytest.raises(error):
         asyncio.run(LargeFileHandler.store_upload(upload, "sample.txt", chunk_size=4, max_size=5))
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("extension", [".dwg", ".dxf", ".tls", ".las"])
+def test_specialist_upload_formats_are_explicitly_rejected(image_boundary, extension):
+    client, vision, _ = image_boundary
+    response = post_image(client, filename=f"sample{extension}")
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "SPECIALIST_FORMAT_UNSUPPORTED"
+    vision.process.assert_not_called()
+
+
+def test_oversize_image_cleans_up_partial_upload(image_boundary, monkeypatch, tmp_path):
+    client, vision, _ = image_boundary
+    monkeypatch.setattr(main, "MAX_IMAGE_BYTES", 4)
+    monkeypatch.setenv("SAMACHAR_UPLOAD_TEMP_DIR", str(tmp_path))
+    response = post_image(client)
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "IMAGE_TOO_LARGE"
+    assert list(tmp_path.iterdir()) == []
+    vision.process.assert_not_called()

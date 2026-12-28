@@ -9,11 +9,12 @@ from database import DatabaseManager
 from runtime.replay_store import ReplayStore
 
 
-def _make_token(*, roles=None, is_guest: bool = False) -> str:
+def _make_token(*, roles=None, is_guest: bool = False, tenant_id: str = "tenant-a") -> str:
     payload = {
         "user_id": "guest_gup" if is_guest else "usr_gup_01",
         "email": None if is_guest else "analyst@blackholeinfiverse.com",
         "roles": roles or [],
+        "tenant_id": tenant_id,
         "isGuest": is_guest,
         "allowedApps": ["samachar"],
         "lifecycle_status": "ACTIVE",
@@ -139,6 +140,12 @@ def test_samachar_guptachar_boundary_isolation(isolated_runtime):
     assert gup_query.status_code == 200
     assert gup_query.json()["boundary"] == "guptachar"
     assert any(row["event_id"] == body["event"]["event_id"] for row in gup_query.json()["results"])
+
+    other_tenant = {"Authorization": f"Bearer {_make_token(roles=['admin'], tenant_id='tenant-b')}"}
+    assert client.get(f"/api/v1/guptachar/records/{gup_trace_id}", headers=other_tenant).status_code == 403
+    other_query = client.post("/api/v1/guptachar/truth-query", json={}, headers=other_tenant)
+    assert other_query.status_code == 200
+    assert all(row["event_id"] != body["event"]["event_id"] for row in other_query.json()["results"])
 
     # 4. Public Samachar query, live-feed, and public trace lookup NEVER expose Guptachar data
     sam_query = client.post("/api/v1/samachar/query", json={}, headers=viewer_headers)
