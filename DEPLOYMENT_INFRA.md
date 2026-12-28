@@ -5,9 +5,8 @@
 - `unified_tools_backend/Dockerfile` — Python 3.11 FastAPI/Uvicorn container (builds from repo root so `intelligence_query/` and `truth_intelligence/` are included, runs as non-root `samachar` with `--workers 1` and `/var/lib/samachar/*` storage).
 - `blackhole-frontend/Dockerfile` — Node 20 Next.js 14 production container (runs Prisma Client generation, Next.js production build, and serves on port `3000` as non-root `nextjs`).
 - `docker-compose.yml` — Local Docker Compose stack (`samachar-backend` on `8039:8000`, `samachar-frontend` on `3013:3000`).
-- `docker-compose.production.template.yml` — Production Compose template (`IMG_TAG` placeholder, binds `127.0.0.1:8039:8000` and `127.0.0.1:3013:3000` behind Nginx, persistent named volumes for `OutputStore`, `Guptachar`, upload temp, and `ReplayStore`).
+- `docker-compose.production.template.yml` — Production Compose template (`IMG_TAG` placeholder, exposes `8039:8000` and `3013:3000` for the central Nginx proxy, persistent named volumes for `OutputStore`, `Guptachar`, upload temp, and `ReplayStore`).
 - `.github/workflows/cicd.yml` — 4-stage CI/CD pipeline (`validate` → `build` → `deploy` → `rollback`) on `push` to `main`.
-- `deploy/vm/nginx-samachar.conf` — Host Nginx reverse proxy config for `https://samachar.blackholeinfiverse.com`.
 
 ---
 
@@ -88,11 +87,11 @@ DIRECT_URL=<postgresql-direct-connection-string>
 ```
 
 > [!NOTE]
-> `NEXT_PUBLIC_API_URL` is baked into the client-side Next.js bundle at build time. Keep it as `https://samachar.blackholeinfiverse.com` when running behind `deploy/vm/nginx-samachar.conf` so browser requests hit Nginx over HTTPS rather than `127.0.0.1`. Server-side Next.js `/api/*` rewrites use `BACKEND_INTERNAL_URL=http://samachar-backend:8000` inside the Docker network.
+> `NEXT_PUBLIC_API_URL` is baked into the client-side Next.js bundle at build time. Keep it as `https://samachar.blackholeinfiverse.com` when running behind the central Nginx proxy (`nginx.ssl.conf`) so browser requests hit Nginx over HTTPS rather than `127.0.0.1`. Server-side Next.js `/api/*` rewrites use `BACKEND_INTERNAL_URL=http://samachar-backend:8000` inside the Docker network.
 
 ---
 
-## 3. Initial Prisma Schema Push & Nginx Setup on VM
+## 3. Initial Prisma Schema Push & Central Nginx Routing
 
 Run once when provisioning the PostgreSQL database:
 
@@ -101,10 +100,4 @@ cd blackhole-frontend
 npx prisma@6.19.2 db push --schema=prisma/schema.prisma
 ```
 
-Install the Nginx site configuration on the VM:
-
-```bash
-sudo cp deploy/vm/nginx-samachar.conf /etc/nginx/sites-available/samachar.blackholeinfiverse.com
-sudo ln -sf /etc/nginx/sites-available/samachar.blackholeinfiverse.com /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-```
+Routing for `samachar.blackholeinfiverse.com` (`163.128.209.18:3013` frontend / `163.128.209.18:8039` backend) is handled by the central Nginx proxy (`nginx.ssl.conf`).
