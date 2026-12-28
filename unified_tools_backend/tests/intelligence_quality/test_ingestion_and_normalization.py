@@ -35,10 +35,15 @@ from source_hash_generator import normalize_dedup_key
 
 @pytest.fixture(autouse=True)
 def _isolate_replay_store(tmp_path, monkeypatch):
-    """Redirect ReplayStore persistence away from the repository working tree."""
+    """Redirect ReplayStore persistence and env config away from local/prod state."""
     replay_file = tmp_path / "replay_store.json"
-    monkeypatch.setattr(ReplayStore, "_STORAGE_PATH", replay_file, raising=False)
-    monkeypatch.setattr(ReplayStore, "_FILE_PATH", replay_file, raising=False)
+    replay_db = tmp_path / "replay_store.db"
+    output_root = tmp_path / "output"
+    monkeypatch.setenv("REPLAY_STORE_PATH", str(replay_file))
+    monkeypatch.setenv("SAMACHAR_REPLAY_DB_PATH", str(replay_db))
+    monkeypatch.setenv("OUTPUT_STORAGE_ROOT", str(output_root))
+    monkeypatch.setattr(ReplayStore, "_records", {})
+    monkeypatch.setattr(ReplayStore, "_loaded_path", None)
     ReplayStore.clear()
     yield
     ReplayStore.clear()
