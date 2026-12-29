@@ -95,8 +95,13 @@ class ConflictDetector:
         Returns:
             True if conflict detected, False otherwise
         """
+        if not isinstance(events, list):
+            return False
         # Filter events for the relevant registry_id
-        relevant_events = [e for e in events if e.get('registry_reference_id') == registry_id]
+        relevant_events = [
+            e for e in events
+            if isinstance(e, dict) and e.get('registry_reference_id') == registry_id
+        ]
 
         if len(relevant_events) < 2:
             return False
@@ -125,13 +130,25 @@ class ConflictDetector:
         Returns:
             Dictionary with conflict_flag, conflict_types, and conflicting_events
         """
-        relevant_events = [e for e in events if e.get('registry_reference_id') == registry_id]
+        if not isinstance(events, list):
+            return {
+                "conflict_flag": False,
+                "conflict_types": [],
+                "conflicting_fields": [],
+                "conflict_count": 0,
+                "conflicting_event_count": 0
+            }
+        relevant_events = [
+            e for e in events
+            if isinstance(e, dict) and e.get('registry_reference_id') == registry_id
+        ]
 
         if len(relevant_events) < 2:
             return {
                 "conflict_flag": False,
                 "conflict_types": [],
                 "conflicting_fields": [],
+                "conflict_count": 0,
                 "conflicting_event_count": 0
             }
 

@@ -50,6 +50,10 @@ from ingestion.upload_limits import BoundedUploadRoute, DocumentLimitExceeded, d
 from analysis.svacs_intelligence_mapper import (SVACSIntelligenceMapper)
 from analysis.manual_intelligence_service import (ManualIntelligenceService)
 from analysis.satellite_intelligence_service import (SatelliteIntelligenceService)
+from truth_intelligence.pipeline_integration import (
+    is_restricted_event_for_public,
+    normalize_public_truth_outputs,
+)
 import uuid
 from runtime.error_response import (RuntimeErrorResponse)
 from runtime.svacs_contract_validator import (SVACSContractValidator)
@@ -518,6 +522,9 @@ class IngestionResponse(BaseModel):
     content: Optional[Dict[str, Any]] = None
     canonical_intelligence: Optional[Dict[str, Any]] = None
     bucket_artifact: Optional[Dict[str, Any]] = None
+    source_reliability: Optional[Dict[str, Any]] = None
+    event_match: Optional[Dict[str, Any]] = None
+    conflict_flags: Optional[Dict[str, Any]] = None
 
 class IntelligenceRetrievalResponse(BaseModel):
     status: str
@@ -6801,6 +6808,30 @@ async def ingest_manual_intelligence(
             )
         )
 
+        if isinstance(canonical_intelligence, dict) and is_restricted_event_for_public(
+            canonical_intelligence,
+            require_explicit_public=False,
+        ):
+            return _governed_error_response(
+                trace_id=request_trace_id,
+                status_code=403,
+                error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+                message="Restricted intelligence cannot be exposed via public Samachar endpoint.",
+                stage="manual_ingestion",
+                failed_step="guptachar_boundary_check",
+                source_type="manual",
+            )
+
+        # Safely normalize exposed truth intelligence outputs without re-running pipeline
+        normalized_truth = normalize_public_truth_outputs(
+            canonical_intelligence,
+            default_source_id=str(request.source or "operator").strip() or "operator",
+        )
+        if isinstance(canonical_intelligence, dict):
+            canonical_intelligence["source_reliability"] = normalized_truth["source_reliability"]
+            canonical_intelligence["event_match"] = normalized_truth["event_match"]
+            canonical_intelligence["conflict_flags"] = normalized_truth["conflict_flags"]
+
         _log_ingestion_evidence(
             endpoint="/api/v1/intelligence/manual",
             request_id=http_request.state.request_id,
@@ -7224,6 +7255,31 @@ async def ingest_file(file: UploadFile = File(...)):
                 ),
             )
 
+        if isinstance(canonical_intelligence, dict) and is_restricted_event_for_public(
+            canonical_intelligence,
+            require_explicit_public=False,
+        ):
+            return JSONResponse(
+                status_code=403,
+                content=RuntimeErrorResponse.build(
+                    trace_id=trace_id,
+                    error_code="RESTRICTED_RECORD_ACCESS_DENIED",
+                    message="Restricted intelligence cannot be exposed via public Samachar ingestion.",
+                    stage="intelligence",
+                    failed_step="guptachar_boundary_check",
+                    source_type=detected_format,
+                ),
+            )
+
+        normalized_truth = normalize_public_truth_outputs(
+            canonical_intelligence,
+            default_source_id=selected_route,
+        )
+        if isinstance(canonical_intelligence, dict):
+            canonical_intelligence["source_reliability"] = normalized_truth["source_reliability"]
+            canonical_intelligence["event_match"] = normalized_truth["event_match"]
+            canonical_intelligence["conflict_flags"] = normalized_truth["conflict_flags"]
+
         # ---------------------------------------------------------
         # 7. Persist the complete result locally, then publish only
         # compact lineage/reference metadata to Bucket.
@@ -7317,6 +7373,9 @@ async def ingest_file(file: UploadFile = File(...)):
             processing_status=processing_status,
             content=extracted_content,
             canonical_intelligence=canonical_intelligence,
+            source_reliability=normalized_truth["source_reliability"],
+            event_match=normalized_truth["event_match"],
+            conflict_flags=normalized_truth["conflict_flags"],
             bucket_artifact={
                 **(bucket_artifact or {}),
                 **{

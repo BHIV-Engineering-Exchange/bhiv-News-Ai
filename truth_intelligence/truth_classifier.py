@@ -42,21 +42,25 @@ def classify_truth_level(sources: List[Dict[str, Any]]) -> int:
     Returns:
         Truth level (0-4)
     """
-    if not sources:
+    if not sources or not isinstance(sources, list):
+        return TruthLevel.UNVERIFIED
+
+    valid_sources = [s for s in sources if isinstance(s, dict)]
+    if not valid_sources:
         return TruthLevel.UNVERIFIED
 
     # Level 4: Primary evidence
     # Direct documented evidence - document_hash or primary_evidence flag
-    if any(_has_primary_evidence(s) for s in sources):
+    if any(_has_primary_evidence(s) for s in valid_sources):
         return TruthLevel.PRIMARY_EVIDENCE
 
     # Level 3: Institutional authority
     # is_institutional flag or high authority_score
-    if any(_is_institutional(s) for s in sources):
+    if any(_is_institutional(s) for s in valid_sources):
         return TruthLevel.INSTITUTIONAL
 
     # Level 2: Multi-source corroboration
-    unique_sources = _get_unique_source_ids(sources)
+    unique_sources = _get_unique_source_ids(valid_sources)
     if len(unique_sources) >= 2:
         return TruthLevel.CORROBORATED
 
@@ -82,11 +86,19 @@ def _is_institutional(source: Dict[str, Any]) -> bool:
     if source.get('is_institutional') is True:
         return True
     # Accept both floating authority_score (0.0-1.0) and integer authority_level (1-5)
-    if source.get('authority_score', 0) >= 0.8:
-        return True
-    if source.get('authority_level') is not None:
+    raw_score = source.get('authority_score')
+    if raw_score is not None and not isinstance(raw_score, bool):
         try:
-            if float(source.get('authority_level')) >= 3:
+            score = float(raw_score)
+            if score == score and score >= 0.8:
+                return True
+        except (ValueError, TypeError):
+            pass
+    raw_level = source.get('authority_level')
+    if raw_level is not None and not isinstance(raw_level, bool):
+        try:
+            level = float(raw_level)
+            if level == level and level >= 3:
                 return True
         except (ValueError, TypeError):
             pass
@@ -97,9 +109,11 @@ def _get_unique_source_ids(sources: List[Dict[str, Any]]) -> set:
     """Extract unique source identifiers from sources."""
     source_ids = set()
     for s in sources:
+        if not isinstance(s, dict):
+            continue
         sid = s.get('source_id') or s.get('source_hash')
         if sid:
-            source_ids.add(sid)
+            source_ids.add(str(sid))
     return source_ids
 
 
@@ -113,11 +127,13 @@ def get_event_truth_metadata(sources: List[Dict[str, Any]]) -> Dict[str, Any]:
     Returns:
         Dictionary with truth_level
     """
+    valid_sources = [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
+    truth_level = classify_truth_level(valid_sources)
     return {
-        "truth_level": classify_truth_level(sources),
-        "truth_level_name": _get_truth_level_name(classify_truth_level(sources)),
-        "source_count": len(sources),
-        "unique_source_count": len(_get_unique_source_ids(sources))
+        "truth_level": truth_level,
+        "truth_level_name": _get_truth_level_name(truth_level),
+        "source_count": len(valid_sources),
+        "unique_source_count": len(_get_unique_source_ids(valid_sources))
     }
 
 

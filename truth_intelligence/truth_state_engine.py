@@ -54,9 +54,13 @@ class TruthStateEngine:
     CONFLICT_PENALTY = 0.30         # When conflict detected
     RELIABILITY_WEIGHT = 0.25       # Weight for average source reliability
 
-    def __init__(self):
-        self._source_scorer = SourceReliabilityScorer()
-        self._conflict_detector = ConflictDetector()
+    def __init__(
+        self,
+        source_scorer: Optional[SourceReliabilityScorer] = None,
+        conflict_detector: Optional[ConflictDetector] = None,
+    ):
+        self._source_scorer = source_scorer
+        self._conflict_detector = conflict_detector or ConflictDetector()
 
     def resolve_truth_state(
         self,
@@ -75,29 +79,34 @@ class TruthStateEngine:
         Returns:
             TruthState with all truth signals
         """
-        # 1. Classify truth level
-        truth_level = classify_truth_level(sources)
+        valid_sources = [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
+        valid_events = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
 
-        # 2. Calculate source reliability scores
-        source_scores = [get_source_reliability_score(s) for s in sources]
+        # 1. Classify truth level
+        truth_level = classify_truth_level(valid_sources)
+
+        # 2. Calculate source reliability scores (use isolated scorer when provided)
+        if self._source_scorer is not None:
+            source_scores = [self._source_scorer.get_source_reliability_score(s) for s in valid_sources]
+        else:
+            source_scores = [get_source_reliability_score(s) for s in valid_sources]
         avg_reliability = sum(source_scores) / len(source_scores) if source_scores else 0.0
 
-        # 3. Detect conflicts
+        # 3. Detect conflicts (single pass)
         conflict_detected = False
         conflict_types: List[str] = []
-        if registry_id and events:
-            conflict_detected = self._conflict_detector.detect_conflicts(registry_id, events)
-            if conflict_detected:
-                details = self._conflict_detector.detect_conflicts_with_details(registry_id, events)
-                conflict_types = details.get('conflict_types', [])
+        if registry_id and valid_events:
+            details = self._conflict_detector.detect_conflicts_with_details(registry_id, valid_events)
+            conflict_detected = bool(details.get('conflict_flag', False))
+            conflict_types = details.get('conflict_types', [])
 
         # 4. Count corroborating and conflicting sources
-        corroborating, conflicting = self._count_source_alignment(sources, events, registry_id)
+        corroborating, conflicting = self._count_source_alignment(valid_sources, valid_events, registry_id)
 
         # 5. Calculate confidence score
         confidence_score = self._calculate_confidence(
             truth_level=truth_level,
-            source_count=len(sources),
+            source_count=len(valid_sources),
             avg_reliability=avg_reliability,
             conflict_detected=conflict_detected,
             corroborating=corroborating,
@@ -109,7 +118,7 @@ class TruthStateEngine:
 
         # 7. Build truth signals
         truth_signals = self._build_truth_signals(
-            sources=sources,
+            sources=valid_sources,
             source_scores=source_scores,
             truth_level=truth_level,
             conflict_detected=conflict_detected,
@@ -310,7 +319,9 @@ class TruthStateEngine:
 def resolve_truth_state(
     sources: List[Dict[str, Any]],
     events: List[Dict[str, Any]],
-    registry_id: Optional[str] = None
+    registry_id: Optional[str] = None,
+    *,
+    engine: Optional[TruthStateEngine] = None,
 ) -> Dict[str, Any]:
     """
     Convenience function to resolve truth state.
@@ -319,12 +330,13 @@ def resolve_truth_state(
         sources: List of source metadata
         events: List of events
         registry_id: Optional registry reference ID
+        engine: Optional TruthStateEngine instance (for isolated scorer state)
 
     Returns:
         Dictionary with truth state output
     """
-    engine = TruthStateEngine()
-    state = engine.resolve_truth_state(sources, events, registry_id)
+    active_engine = engine if engine is not None else TruthStateEngine()
+    state = active_engine.resolve_truth_state(sources, events, registry_id)
 
     return {
         "truth_level": state.truth_level,
