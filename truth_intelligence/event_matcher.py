@@ -66,14 +66,17 @@ class EventMatcher:
         Returns:
             List of EventMatch objects, each containing matched events
         """
-        if len(events) < 2:
+        if not isinstance(events, list):
+            return []
+        valid_events = [e for e in events if isinstance(e, dict)]
+        if len(valid_events) < 2:
             return []
 
         # Build match groups
         matched_indices = set()
         match_groups: List[EventMatch] = []
 
-        for i, event in enumerate(events):
+        for i, event in enumerate(valid_events):
             if i in matched_indices:
                 continue
 
@@ -81,8 +84,9 @@ class EventMatcher:
             group_indices = [i]
             group_events = [event]
             match_reasons = []
+            matched_scores: List[float] = []
 
-            for j, other_event in enumerate(events[i + 1:], start=i + 1):
+            for j, other_event in enumerate(valid_events[i + 1:], start=i + 1):
                 if j in matched_indices:
                     continue
 
@@ -90,6 +94,7 @@ class EventMatcher:
                 if match_result['match']:
                     group_indices.append(j)
                     group_events.append(other_event)
+                    matched_scores.append(match_result['score'])
                     match_reasons.extend(match_result['reasons'])
 
             if len(group_events) > 1:
@@ -102,13 +107,14 @@ class EventMatcher:
 
                 # Generate group ID
                 group_id = self._generate_group_id(canonical)
+                avg_score = round(sum(matched_scores) / len(matched_scores), 3) if matched_scores else 0.0
 
                 match_groups.append(EventMatch(
                     group_id=group_id,
                     canonical_event=canonical,
                     matched_events=group_events,
-                    match_score=match_result['score'],
-                    match_reasons=list(set(match_reasons))
+                    match_score=avg_score,
+                    match_reasons=sorted(set(match_reasons))
                 ))
 
         return match_groups
@@ -282,11 +288,11 @@ class EventMatcher:
             return 0.0
 
         try:
-            # Handle string timestamps
-            if isinstance(ts1, str):
-                ts1 = datetime.fromisoformat(ts1.replace('Z', '+00:00'))
-            if isinstance(ts2, str):
-                ts2 = datetime.fromisoformat(ts2.replace('Z', '+00:00'))
+            # Normalize naive and aware timestamps to UTC before subtracting
+            if ts1.tzinfo is None:
+                ts1 = ts1.replace(tzinfo=datetime.timezone.utc)
+            if ts2.tzinfo is None:
+                ts2 = ts2.replace(tzinfo=datetime.timezone.utc)
 
             diff_hours = abs((ts1 - ts2).total_seconds() / 3600)
 
@@ -303,7 +309,17 @@ class EventMatcher:
         """Parse timestamp string to datetime."""
         if not ts:
             return None
-        import datetime
+        if isinstance(ts, datetime.datetime):
+            return ts
+        if isinstance(ts, datetime.date):
+            return datetime.datetime(ts.year, ts.month, ts.day)
+        raw = str(ts).strip()
+        if not raw:
+            return None
+        try:
+            return datetime.datetime.fromisoformat(raw.replace('Z', '+00:00'))
+        except ValueError:
+            pass
         formats = [
             "%Y-%m-%dT%H:%M:%SZ",
             "%Y-%m-%dT%H:%M:%S",
@@ -312,7 +328,7 @@ class EventMatcher:
         ]
         for fmt in formats:
             try:
-                return datetime.datetime.strptime(str(ts), fmt)
+                return datetime.datetime.strptime(raw, fmt)
             except ValueError:
                 continue
         return None

@@ -7,6 +7,7 @@ repetition frequency, and verification history.
 from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 from collections import defaultdict
+import re
 
 # Default institutional credibility scores
 DEFAULT_INSTITUTIONAL_CREDIBILITY: Dict[str, float] = {
@@ -107,7 +108,9 @@ class SourceReliabilityScorer:
         Returns:
             Reliability score between 0.0 and 1.0
         """
-        sid = source_id or source.get('source_id') or source.get('source_hash', 'unknown')
+        if not isinstance(source, dict):
+            source = {}
+        sid = str(source_id or source.get('source_id') or source.get('source_hash') or 'unknown').strip() or 'unknown'
 
         # Initialize record if not exists
         if sid not in self._source_records:
@@ -146,28 +149,80 @@ class SourceReliabilityScorer:
         """
         # Check for explicit authority_score
         if 'authority_score' in source:
-            return source['authority_score']
+            raw_score = source.get('authority_score')
+            if raw_score is not None and not isinstance(raw_score, bool):
+                try:
+                    numeric = float(raw_score)
+                    if numeric == numeric and 0.0 <= numeric <= 1.0:
+                        return numeric
+                except (ValueError, TypeError):
+                    pass
 
         # Check for institutional flag
-        if source.get('is_institutional'):
+        if source.get('is_institutional') is True:
             return 0.90
 
-        # Check known domains
+        # Check known domains using exact/label-boundary matching so short keys
+        # like "ap" or "un" cannot falsely match words like "text_adapter" or "country".
         source_domain = self._extract_domain(source)
         if source_domain:
-            for known_domain, score in DEFAULT_INSTITUTIONAL_CREDIBILITY.items():
-                if known_domain in source_domain.lower():
-                    return score
+            matched_score = self._match_known_domain(source_domain)
+            if matched_score is not None:
+                return matched_score
 
         # Check source type
-        source_type = source.get('source_type', 'unknown').lower()
+        raw_type = source.get('source_type')
+        source_type = raw_type.strip().lower() if isinstance(raw_type, str) else 'unknown'
         return SOURCE_TYPE_WEIGHTS.get(source_type, 0.50)
+
+    def _match_known_domain(self, source_domain: str) -> Optional[float]:
+        """Match a source domain or identifier on exact/registrable-host boundaries."""
+        lowered = source_domain.strip().lower().rstrip(".")
+        if not lowered:
+            return None
+
+        # Normalized exact match (handles mixed-case keys like "Election_Commission")
+        normalized_map = {k.lower(): v for k, v in DEFAULT_INSTITUTIONAL_CREDIBILITY.items()}
+        if lowered in normalized_map:
+            return normalized_map[lowered]
+
+        # Multi-label domain keys (e.g. "gov.in", "pib.gov")
+        for key, score in normalized_map.items():
+            if "." in key:
+                if lowered == key or lowered.endswith("." + key):
+                    return score
+                if key == "pib.gov" and (lowered == "pib.gov.in" or lowered.endswith(".pib.gov.in")):
+                    return score
+
+        # Single-token keys: match registrable host label for domains (blocks
+        # phishing subdomains like "reuters.com.evil.example" and substring
+        # collisions like "ap" in "text_adapter").
+        if "." in lowered:
+            labels = [tok for tok in lowered.split(".") if tok]
+            if len(labels) >= 3 and ".".join(labels[-2:]) in {"gov.in", "co.uk", "org.in", "ac.in", "nic.in", "co.in"}:
+                host_label = labels[-3]
+            elif len(labels) >= 2:
+                host_label = labels[-2]
+            else:
+                host_label = labels[0]
+            if host_label in normalized_map and "." not in host_label:
+                return normalized_map[host_label]
+            return None
+
+        # Identifier without dots (e.g. "reuters", "reuters_wire", "pib_source")
+        for part in (p for p in re.split(r"[-_]+", lowered) if p):
+            if part in normalized_map and "." not in part:
+                return normalized_map[part]
+        return None
 
     def _extract_domain(self, source: Dict[str, Any]) -> Optional[str]:
         """Extract domain from source URL or name."""
-        url = source.get('url') or source.get('source_url') or source.get('domain', '')
+        raw_url = source.get('url') or source.get('source_url') or source.get('domain') or ''
+        if not isinstance(raw_url, str):
+            return ''
+        url = raw_url.strip()
         if '://' in url:
-            return url.split('://')[1].split('/')[0]
+            return url.split('://', 1)[1].split('/', 1)[0]
         return url
 
     def _calculate_historical_accuracy(self, record: SourceReliabilityRecord) -> float:
@@ -237,6 +292,26 @@ class SourceReliabilityScorer:
         return self._source_records.get(source_id)
 
 
+    def get_source_metadata(self, source: Dict[str, Any], source_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get complete source reliability metadata using this scorer instance."""
+        safe_source = source if isinstance(source, dict) else {}
+        sid = str(source_id or safe_source.get('source_id') or safe_source.get('source_hash') or 'unknown').strip() or 'unknown'
+        score = self.get_source_reliability_score(safe_source, sid)
+        citations = self.get_source_citation_count(sid)
+        record = self.get_source_record(sid)
+
+        return {
+            "source_id": sid,
+            "reliability_score": score,
+            "citation_count": citations,
+            "is_reliable": score >= 0.70,
+            "reliability_tier": _get_reliability_tier(score),
+            "total_reports": record.total_reports if record else 0,
+            "verified_reports": record.verified_reports if record else 0,
+            "false_reports": record.false_reports if record else 0
+        }
+
+
 # Global scorer instance for consistent scoring across pipeline
 _global_scorer = SourceReliabilityScorer()
 
@@ -266,32 +341,24 @@ def update_source_verification(source_id: str, verified: bool) -> None:
     _global_scorer.update_source_verification(source_id, verified)
 
 
-def get_source_metadata(source: Dict[str, Any], source_id: Optional[str] = None) -> Dict[str, Any]:
+def get_source_metadata(
+    source: Dict[str, Any],
+    source_id: Optional[str] = None,
+    scorer: Optional[SourceReliabilityScorer] = None,
+) -> Dict[str, Any]:
     """
     Get complete source reliability metadata.
 
     Args:
         source: Source metadata dictionary
         source_id: Optional explicit source identifier
+        scorer: Optional isolated SourceReliabilityScorer instance
 
     Returns:
         Dictionary with reliability metadata
     """
-    sid = source_id or source.get('source_id') or source.get('source_hash', 'unknown')
-    score = get_source_reliability_score(source, sid)
-    citations = _global_scorer.get_source_citation_count(sid)
-    record = _global_scorer.get_source_record(sid)
-
-    return {
-        "source_id": sid,
-        "reliability_score": score,
-        "citation_count": citations,
-        "is_reliable": score >= 0.70,
-        "reliability_tier": _get_reliability_tier(score),
-        "total_reports": record.total_reports if record else 0,
-        "verified_reports": record.verified_reports if record else 0,
-        "false_reports": record.false_reports if record else 0
-    }
+    active_scorer = scorer if scorer is not None else _global_scorer
+    return active_scorer.get_source_metadata(source, source_id)
 
 
 def _get_reliability_tier(score: float) -> str:

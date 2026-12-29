@@ -1,11 +1,27 @@
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
+from pathlib import Path
+import sys
+from typing import Any, Dict, List, Optional
 import uuid
 
 from analysis.news_intelligence_service import NewsIntelligenceService
 from analysis.text_chunker import TextChunker
 from runtime.replay_store import ReplayStore
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from truth_intelligence.pipeline_integration import (  # noqa: E402
+    TruthIntelligenceConfig,
+    TruthIntelligenceLayer,
+    format_conflict_flags_output,
+    format_event_match_output,
+    format_source_reliability_output,
+    normalize_public_truth_outputs,
+)
 
 _ACTIVE_MANUAL_SOURCE: ContextVar[str] = ContextVar(
     "_ACTIVE_MANUAL_SOURCE", default="operator"
@@ -43,6 +59,127 @@ class ManualIntelligenceService:
     def __init__(self, *, nlp_chunk_threshold: int | None = None):
         self.intelligence_service = NewsIntelligenceService()
         self.nlp_chunk_threshold = self.NLP_CHUNK_THRESHOLD if nlp_chunk_threshold is None else nlp_chunk_threshold
+
+    @staticmethod
+    def _build_truth_event(
+        *,
+        trace_id: str,
+        timestamp: str,
+        content: str,
+        clean_source: str,
+        intelligence_result: Any,
+        is_public_scope: bool,
+    ) -> Dict[str, Any]:
+        """Build a normalized event payload for TruthIntelligenceLayer."""
+        safe_result = intelligence_result if isinstance(intelligence_result, dict) else {}
+        validated_entities = safe_result.get("validated_entities")
+        if not isinstance(validated_entities, dict):
+            validated_entities = {}
+
+        entities: List[str] = []
+        for field in ("names", "organizations", "locations"):
+            values = validated_entities.get(field)
+            if isinstance(values, list):
+                entities.extend(str(v) for v in values if isinstance(v, str) and v.strip())
+
+        locations = validated_entities.get("locations")
+        primary_location = (
+            str(locations[0]).strip()
+            if isinstance(locations, list) and locations and isinstance(locations[0], str)
+            else ""
+        )
+
+        source_entry: Dict[str, Any] = {
+            "source_id": clean_source,
+            "source_url": clean_source,
+            "source_type": "unknown",
+        }
+        event_classification = (
+            {
+                "route": "samachar",
+                "sensitivity_level": "public",
+                "is_sensitive": False,
+            }
+            if is_public_scope
+            else {
+                "route": "guptachar",
+                "sensitivity_level": "restricted",
+                "is_sensitive": True,
+            }
+        )
+
+        return {
+            "event_id": trace_id,
+            "trace_id": trace_id,
+            "title": "",
+            "content": content,
+            "timestamp": timestamp,
+            "location": primary_location,
+            "entities": entities,
+            "source_id": clean_source,
+            "sources": [source_entry],
+            "classification": event_classification,
+        }
+
+    def _run_truth_intelligence(
+        self,
+        *,
+        trace_id: str,
+        timestamp: str,
+        content: str,
+        clean_source: str,
+        intelligence_result: Any,
+        is_public_scope: bool,
+        related_events: Optional[List[Dict[str, Any]]] = None,
+        registry_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Invoke the existing TruthIntelligenceLayer once with strict boundary isolation.
+        Uses an isolated scorer per invocation so restricted Guptachar submissions
+        can never affect public Samachar source reliability state or citation counts.
+        """
+        event_payload = self._build_truth_event(
+            trace_id=trace_id,
+            timestamp=timestamp,
+            content=content,
+            clean_source=clean_source,
+            intelligence_result=intelligence_result,
+            is_public_scope=is_public_scope,
+        )
+        candidate_events = [event_payload]
+        if is_public_scope and isinstance(related_events, list):
+            # TruthIntelligenceLayer(public_only=True) also fail-closes restricted siblings
+            candidate_events.extend(related_events)
+
+        layer = TruthIntelligenceLayer(
+            TruthIntelligenceConfig(
+                public_only=is_public_scope,
+                isolate_scorer=True,
+            )
+        )
+        try:
+            truth_signals = layer.get_truth_signals(
+                event_payload,
+                candidate_events,
+                registry_id=registry_id,
+                public_only=is_public_scope,
+            )
+        except Exception:
+            truth_signals = {}
+
+        safe_signals = truth_signals if isinstance(truth_signals, dict) else {}
+        source_reliability = format_source_reliability_output(
+            safe_signals.get("source_reliability"),
+            default_source_id=clean_source,
+        )
+        event_match = format_event_match_output(safe_signals.get("event_matching"))
+        conflict_flags = format_conflict_flags_output(safe_signals.get("conflict_detection"))
+        return {
+            "truth_intelligence": safe_signals,
+            "source_reliability": source_reliability,
+            "event_match": event_match,
+            "conflict_flags": conflict_flags,
+        }
 
     def _process_intelligence_text(self, content: str) -> dict:
         """
@@ -425,11 +562,44 @@ class ManualIntelligenceService:
         # Intelligence processing
         # --------------------------------------------------
 
+        is_public_scope = (
+            bool(access_scope)
+            and str(access_scope[0]).strip().lower() == "public"
+        )
+
         source_token = _ACTIVE_MANUAL_SOURCE.set(clean_source)
         try:
             intelligence_result = self._process_intelligence_text(clean_content)
         finally:
             _ACTIVE_MANUAL_SOURCE.reset(source_token)
+
+        if not isinstance(intelligence_result, dict):
+            intelligence_result = {
+                "validated_entities": {
+                    "names": [],
+                    "organizations": [],
+                    "locations": [],
+                    "dates": [],
+                },
+                "classification": {},
+                "evidence": [],
+                "confidence": {},
+                "processing_trace": {
+                    "status": "SUCCESS",
+                    "steps": [],
+                    "processing_time": {},
+                },
+                "rejected_entities": [],
+            }
+
+        truth_outputs = self._run_truth_intelligence(
+            trace_id=trace_id,
+            timestamp=timestamp,
+            content=clean_content,
+            clean_source=clean_source,
+            intelligence_result=intelligence_result,
+            is_public_scope=is_public_scope,
+        )
 
         # --------------------------------------------------
         # Canonical intelligence
@@ -476,12 +646,21 @@ class ManualIntelligenceService:
 
             "intelligence": intelligence_result,
 
+            "truth_intelligence": truth_outputs["truth_intelligence"],
+
+            "source_reliability": truth_outputs["source_reliability"],
+
+            "event_match": truth_outputs["event_match"],
+
+            "conflict_flags": truth_outputs["conflict_flags"],
+
             "processing_trace": {
                 "status": "SUCCESS",
 
                 "steps": [
                     "Manual Ingestion",
                     "Samachar Intelligence",
+                    "Truth Intelligence",
                     "Canonical Mapping",
                 ],
 
@@ -495,6 +674,8 @@ class ManualIntelligenceService:
                         "chunk_processing",
                         {},
                     )
+                    if isinstance(intelligence_result.get("processing_trace"), dict)
+                    else {}
                 ),
             },
 
@@ -535,6 +716,13 @@ class ManualIntelligenceService:
     @staticmethod
     def _replay_result(record: dict) -> dict:
         result = record["result"]
+        if isinstance(result, dict):
+            source_meta = result.get("source") if isinstance(result.get("source"), dict) else {}
+            default_source = str(source_meta.get("submitted_by") or "operator")
+            normalized = normalize_public_truth_outputs(result, default_source_id=default_source)
+            result["source_reliability"] = normalized["source_reliability"]
+            result["event_match"] = normalized["event_match"]
+            result["conflict_flags"] = normalized["conflict_flags"]
         result["replay"] = {
             "status": "HIT",
             "input_fingerprint": record["input_fingerprint"],

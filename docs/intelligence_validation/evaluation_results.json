@@ -5,10 +5,10 @@
     "platform": "Windows-11-10.0.26300-SP0",
     "git": {
       "branch": "tanishka/intelligence-validation-dec2026",
-      "commit": "90e8ee87e3b29f34d924836a07227aec90fd1d65",
-      "short_commit": "90e8ee8"
+      "commit": "30ab1cb79ac018269251d8ad9f700da868970283",
+      "short_commit": "30ab1cb"
     },
-    "timestamp_utc": "2026-12-24T06:22:03.707091+00:00",
+    "timestamp_utc": "2026-12-29T06:04:25.684912+00:00",
     "vision_runtime_url_set": false,
     "bucket_url_set": false,
     "qcg_url_set": false,
@@ -873,9 +873,9 @@
     "mean_latency_ms": 0.029
   },
   "latency_ms": {
-    "news_intelligence_service_mean": 17.972,
-    "news_intelligence_service_max": 33.15,
-    "sentiment_mean": 0.3,
+    "news_intelligence_service_mean": 15.321,
+    "news_intelligence_service_max": 29.329,
+    "sentiment_mean": 0.217,
     "summarizer_mean": 0.029
   },
   "public_news_cases": [
@@ -1599,8 +1599,12 @@
       "ineligible_workload_state": "CLASSICAL_ONLY",
       "classical_maxcut_exact_3node": {
         "best_bitstring": "010",
+        "optimal_bitstrings": [
+          "010",
+          "101"
+        ],
         "cut_value": 3.0,
-        "algorithm": "exact_classical_maxcut_enumeration"
+        "algorithm": "exact_brute_force_maxcut"
       }
     }
   },
@@ -1995,7 +1999,7 @@
       {
         "case_id": "MM-007",
         "kind": "satellite_valid",
-        "detail": "trace_id=SAM-abaf0eba-5cf3-4554-a457-8f79fba70aa8 replay=MISS",
+        "detail": "trace_id=SAM-f35dd2b5-0859-410a-8b61-559d92d13fc3 replay=MISS",
         "status": "PASS"
       },
       {
@@ -2215,7 +2219,7 @@
     "status": "VERIFIED",
     "positive_valid": true,
     "positive_output": {
-      "id": "d07e8c7e2f532d99",
+      "id": "96b8d4eb19e25881",
       "title": "OpenAI launched new AI software today",
       "summary_short": "OpenAI launched new AI software today. It promises strong growth and record success",
       "summary_medium": "OpenAI launched new AI software today. It promises strong growth and record success",
@@ -2223,7 +2227,7 @@
       "language": "en",
       "polarity": "positive",
       "tone": "joyful",
-      "timestamp": "2026-12-24T06:22:07.955632"
+      "timestamp": "2026-12-29T06:04:28.406413"
     },
     "empty_input_valid": false
   }
