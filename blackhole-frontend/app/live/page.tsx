@@ -13,21 +13,40 @@ import { Filter, LayoutGrid } from 'lucide-react'
 import { useWebSocket } from '../../hooks/useWebSocket'
 
 function mapFeedItem(item: LiveFeedItem) {
+  const timestamp = typeof item.timestamp === 'string' && item.timestamp.trim()
+    ? item.timestamp.trim()
+    : undefined
+  const url = typeof item.url === 'string' && item.url.trim()
+    ? item.url.trim()
+    : undefined
+  const synthesisStatus = typeof item.synthesis_status === 'string' && item.synthesis_status.trim()
+    ? item.synthesis_status.trim()
+    : undefined
+
   return {
     id: item.id,
     title: item.title || 'Untitled article',
     source: item.source || 'Unknown source',
     category: item.category || 'general',
-    origin: item.origin || 'rss_feed',
-    status: 'completed',
-    timestamp: item.timestamp || new Date().toISOString(),
+    origin: item.origin,
+    status: undefined,
+    timestamp,
     summary: item.summary_medium || item.summary_short || item.summary || item.description || item.script || '',
-    url: item.url || item.id,
+    url,
     priority_score: item.priority_score,
     trend_score: item.trend_score,
     audioDuration: item.audio_duration,
-    synthesisStatus: item.synthesis_status,
-    feedback: { likes: 0, skips: 0, flags: 0 }
+    synthesisStatus,
+  }
+}
+
+function isValidHttpUrl(value?: string): value is string {
+  if (!value) return false
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
   }
 }
 
@@ -38,6 +57,7 @@ export default function LiveDashboard() {
   const [selectedCategory, setSelectedCategory] = useState('all')
   const [categories, setCategories] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [feedError, setFeedError] = useState<string | null>(null)
 
   // Optional WebSocket integration (only active when NEXT_PUBLIC_WS_URL is explicitly configured)
   const wsUrl = process.env.NEXT_PUBLIC_WS_URL || null
@@ -115,8 +135,20 @@ export default function LiveDashboard() {
 
   const loadNews = async () => {
     setIsLoading(true)
+    setFeedError(null)
     try {
       const feed = await getLiveIntelligenceFeed()
+      const hasBackendMetadata =
+        Boolean(feed.generated_at) ||
+        Boolean('success' in feed && (feed as { success?: boolean }).success)
+      if (feed.items.length === 0 && !hasBackendMetadata) {
+        setNewsItems([])
+        setCategories([])
+        setSelectedItem(null)
+        setFeedError('Unable to load the live intelligence feed. Please check backend connectivity and try again.')
+        return
+      }
+
       const mappedItems = feed.items.map(mapFeedItem)
       const categoryCounts = mappedItems.reduce<Record<string, number>>((counts, item) => {
         counts[item.category] = (counts[item.category] || 0) + 1
@@ -145,28 +177,17 @@ export default function LiveDashboard() {
       }
     } catch (error) {
       console.error('Failed to load news:', error)
+      setNewsItems([])
+      setCategories([])
+      setSelectedItem(null)
+      setFeedError('Failed to fetch live intelligence feed from the backend.')
     } finally {
       setIsLoading(false)
     }
   }
 
   const handleFeedbackSubmit = async (type: string, response?: any) => {
-    console.log('📝 Feedback submitted:', type, response)
-
-    // Update the selected item immediately with the Reward or new stats if provided
-    if (selectedItem && response) {
-      setSelectedItem((prev: any) => ({
-        ...prev,
-        feedback: {
-          ...prev.feedback,
-          likes: type === 'like' ? (prev.feedback?.likes || 0) + 1 : (prev.feedback?.likes || 0),
-          skips: type === 'skip' ? (prev.feedback?.skips || 0) + 1 : (prev.feedback?.skips || 0),
-          flags: type === 'flag' ? (prev.feedback?.flags || 0) + 1 : (prev.feedback?.flags || 0),
-        },
-        // Update reward/score if returned by RL loop
-        priority_score: response.reward !== undefined ? response.reward : prev.priority_score
-      }))
-    }
+    console.log('📝 Feedback recorded locally:', type, response)
   }
 
   const handleItemSelect = async (item: any) => {
@@ -228,6 +249,23 @@ export default function LiveDashboard() {
           </div>
         </div>
 
+        {/* Feed Error Banner */}
+        {feedError && (
+          <div
+            role="alert"
+            className="mb-6 bg-red-500/15 border border-red-500/40 rounded-lg p-4 flex items-center justify-between gap-4"
+          >
+            <p className="text-sm text-red-200">{feedError}</p>
+            <button
+              onClick={loadNews}
+              disabled={isLoading}
+              className="px-4 py-2 bg-red-500/30 hover:bg-red-500/50 text-red-100 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+            >
+              Retry Feed
+            </button>
+          </div>
+        )}
+
         {/* Main Content Grid */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           {/* Left Column - Live Feed */}
@@ -236,6 +274,8 @@ export default function LiveDashboard() {
               items={newsItems}
               onItemSelect={handleItemSelect}
               selectedId={selectedItem?.id}
+              error={feedError}
+              onRetry={loadNews}
             />
           </div>
 
@@ -264,7 +304,7 @@ export default function LiveDashboard() {
                     </div>
                   </div>
 
-                  {selectedItem.url && (
+                  {isValidHttpUrl(selectedItem.url) && (
                     <a
                       href={selectedItem.url}
                       target="_blank"
@@ -303,14 +343,33 @@ export default function LiveDashboard() {
                   onFeedbackSubmit={handleFeedbackSubmit}
                 />
               </>
+            ) : feedError ? (
+              <div className="glass-effect rounded-xl p-12 border border-red-500/30 text-center">
+                <LayoutGrid className="w-16 h-16 text-red-400/70 mx-auto mb-4" />
+                <h3 className="text-xl font-semibold text-red-300 mb-2">
+                  Feed unavailable
+                </h3>
+                <p className="text-gray-400 mb-4">
+                  {feedError}
+                </p>
+                <button
+                  onClick={loadNews}
+                  disabled={isLoading}
+                  className="px-4 py-2 bg-purple-500/20 hover:bg-purple-500/40 text-purple-200 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              </div>
             ) : (
               <div className="glass-effect rounded-xl p-12 border border-white/20 text-center">
                 <LayoutGrid className="w-16 h-16 text-gray-600 mx-auto mb-4" />
                 <h3 className="text-xl font-semibold text-gray-400 mb-2">
-                  Select a news item
+                  {newsItems.length === 0 ? 'No feed items available' : 'Select a news item'}
                 </h3>
                 <p className="text-gray-500">
-                  Choose an article from the feed to view details, insights, and controls
+                  {newsItems.length === 0
+                    ? 'The backend returned an empty live feed.'
+                    : 'Choose an article from the feed to view details, insights, and controls'}
                 </p>
               </div>
             )}

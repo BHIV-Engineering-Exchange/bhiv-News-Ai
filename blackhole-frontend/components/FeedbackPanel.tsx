@@ -18,7 +18,7 @@ interface FeedbackPanelProps {
 export default function FeedbackPanel({ 
   newsId,
   item,
-  currentFeedback = { likes: 0, skips: 0, flags: 0 },
+  currentFeedback,
   onFeedbackSubmit 
 }: FeedbackPanelProps) {
   const [feedbackGiven, setFeedbackGiven] = useState<string | null>(null)
@@ -45,18 +45,18 @@ export default function FeedbackPanel({
         signals.manual_override = true
       }
 
-      // Submit to Sankalp API
+      // Record feedback via local client helper (not persisted to backend)
       const response = await submitFeedback(newsId, item || {}, signals)
 
       // Update local state
       setFeedbackGiven(type)
       
-      // Show toast notification with reward info
+      // Show toast notification indicating local-only recording
       const messages: Record<string, string> = {
-        like: `👍 Thanks! Reward: ${response.reward > 0 ? '+' : ''}${response.reward}`,
-        skip: `⏭️ Skipped - Reward: ${response.reward}`,
-        approve: `✅ Approved! Reward: +${response.reward}`,
-        flag: `🚩 Flagged - Action: ${response.action}`
+        like: `👍 Like recorded locally (backend persistence unavailable)`,
+        skip: `⏭️ Skip recorded locally (backend persistence unavailable)`,
+        approve: `✅ Approval recorded locally (backend persistence unavailable)`,
+        flag: `🚩 Flag recorded locally (backend persistence unavailable)`
       }
       
       setToastMessage(messages[type])
@@ -100,7 +100,7 @@ export default function FeedbackPanel({
             pending: true
           })
           localStorage.setItem('offline_feedback', JSON.stringify(offlineActions.slice(-100)))
-          setToastMessage('📴 Stored offline - will sync when online')
+          setToastMessage('📴 Stored locally only (not automatically synced)')
         } catch (e) {
           setToastMessage('❌ Failed to submit feedback')
         }
@@ -130,7 +130,7 @@ export default function FeedbackPanel({
       const response = await submitFeedback(newsId, item || {}, signals, flagReason)
 
       setFeedbackGiven('flag')
-      setToastMessage(`🚩 Content flagged - Action: ${response.action}`)
+      setToastMessage(`🚩 Flag recorded locally (backend persistence unavailable)`)
       setShowToast(true)
       setShowFlagForm(false)
       setFlagReason('')
@@ -173,7 +173,7 @@ export default function FeedbackPanel({
           <MessageSquare className="w-5 h-5 mr-2 text-purple-400" />
           Feedback & Learning
         </h3>
-        <p className="text-sm text-gray-400">Help improve our AI recommendations</p>
+        <p className="text-sm text-gray-400">Recorded locally in browser storage (backend feedback persistence unavailable)</p>
       </div>
 
       {/* Feedback Actions */}
@@ -190,7 +190,9 @@ export default function FeedbackPanel({
         >
           <ThumbsUp className={`w-6 h-6 mb-2 ${feedbackGiven === 'like' ? 'fill-current' : ''}`} />
           <span className="text-sm font-semibold">Like</span>
-          <span className="text-xs text-gray-500 mt-1">{currentFeedback.likes} votes</span>
+          {typeof currentFeedback?.likes === 'number' && (
+            <span className="text-xs text-gray-500 mt-1">{currentFeedback.likes} votes</span>
+          )}
         </button>
 
         {/* Skip Button */}
@@ -205,7 +207,9 @@ export default function FeedbackPanel({
         >
           <SkipForward className="w-6 h-6 mb-2" />
           <span className="text-sm font-semibold">Skip</span>
-          <span className="text-xs text-gray-500 mt-1">{currentFeedback.skips} skips</span>
+          {typeof currentFeedback?.skips === 'number' && (
+            <span className="text-xs text-gray-500 mt-1">{currentFeedback.skips} skips</span>
+          )}
         </button>
 
         {/* Approve Button */}
@@ -235,7 +239,9 @@ export default function FeedbackPanel({
         >
           <Flag className={`w-6 h-6 mb-2 ${feedbackGiven === 'flag' ? 'fill-current' : ''}`} />
           <span className="text-sm font-semibold">Flag</span>
-          <span className="text-xs text-gray-500 mt-1">{currentFeedback.flags} flags</span>
+          {typeof currentFeedback?.flags === 'number' && (
+            <span className="text-xs text-gray-500 mt-1">{currentFeedback.flags} flags</span>
+          )}
         </button>
       </div>
 
