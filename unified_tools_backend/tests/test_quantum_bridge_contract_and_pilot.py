@@ -938,3 +938,89 @@ def test_completed_simulated_status_and_result_endpoints_contract(tmp_path, monk
         frozenset({"CLM-A", "CLM-C"}),
         frozenset({"CLM-B", "CLM-D"}),
     }
+
+
+def test_service_raw_qcg_counts_use_single_reversal_without_speculative_fields(tmp_path):
+    """
+    WK-TAN-03: Current QCG /hybrid/submit responses emit raw Qiskit little-endian counts.
+    Verify QuantumBridgeService preserves reverse_bitstring=True across both MaxCut and
+    SAMACHAR_SIGNAL_RANKING paths and preserves raw counts verbatim.
+
+    Note: Validation against the shared wk_tan_03_4q_asymmetric_vector.json
+    (1010 at -8.0 vs 0101 at -1.0) remains BLOCKED until that JSON is available.
+    """
+    edges = [
+        {"u": 0, "v": 1, "weight": 1.0},
+        {"u": 1, "v": 2, "weight": 2.0},
+        {"u": 2, "v": 3, "weight": 10.0},
+        {"u": 0, "v": 3, "weight": 4.0},
+    ]
+    raw_counts = {"1000": 80, "0001": 20}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/quantum/backends":
+            return httpx.Response(
+                200,
+                json={"backends": [{"name": "aer_simulator", "is_simulator": True, "available": True}]},
+            )
+        if request.url.path == "/quantum/validate":
+            return httpx.Response(200, json={"valid": True})
+        if request.url.path == "/hybrid/submit":
+            sent = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json=_base_qcg_ok(
+                    classification="QUANTUM_SIMULATED",
+                    execution_path="SIMULATED",
+                    parent_trace_id=sent["parent_trace_id"],
+                    counts=dict(raw_counts),
+                ),
+            )
+        return httpx.Response(404)
+
+    service = QuantumBridgeService(
+        qcg_client=QCGClient(http_client=httpx.Client(transport=httpx.MockTransport(handler))),
+        output_store=OutputStore(str(tmp_path / "output")),
+    )
+
+    maxcut_result = service.execute(
+        QuantumBridgeRequest(
+            workload_type="CLAIM_CONFLICT_MAXCUT",
+            num_nodes=4,
+            edges=edges,
+            shots=100,
+            seed=42,
+            classification=dict(PUBLIC_CLS),
+        )
+    )
+    dec_maxcut = maxcut_result["decoded_result"]
+    assert dec_maxcut["bit_order_correction"] == "reversed_qiskit_little_endian"
+    assert dec_maxcut["raw_counts"] == raw_counts
+    assert dec_maxcut["modal_bitstring"]["raw_bitstring"] == "1000"
+    assert dec_maxcut["modal_bitstring"]["domain_bitstring"] == "0001"
+    assert dec_maxcut["best_sampled_feasible_solution"]["assignment"] == [0, 0, 0, 1]
+    assert dec_maxcut["best_sampled_feasible_solution"]["objective_value"] == 14.0
+
+    # SAMACHAR_SIGNAL_RANKING path (service.py:321) also decodes raw Qiskit little-endian once
+    ranking_signals = [
+        SignalInput(signal_id="S0", weight=1.0),
+        SignalInput(signal_id="S1", weight=2.0),
+        SignalInput(signal_id="S2", weight=4.0),
+        SignalInput(signal_id="S3", weight=100.0),
+    ]
+    ranking_result = service.execute(
+        QuantumBridgeRequest(
+            workload_type="SAMACHAR_SIGNAL_RANKING",
+            signals=ranking_signals,
+            shots=100,
+            seed=42,
+            classification=dict(PUBLIC_CLS),
+        )
+    )
+    dec_rank = ranking_result["decoded_result"]
+    assert dec_rank["bit_order_correction"] == "reversed_qiskit_little_endian"
+    assert dec_rank["raw_counts"] == raw_counts
+    assert dec_rank["modal_bitstring"]["raw_bitstring"] == "1000"
+    assert dec_rank["modal_bitstring"]["domain_bitstring"] == "0001"
+    assert dec_rank["best_sampled_feasible_solution"]["assignment"] == [0, 0, 0, 1]
+    assert dec_rank["best_sampled_feasible_solution"]["objective_value"] == 100.0

@@ -288,6 +288,18 @@ def validate_qcg_response_envelope(
     )
 
 
+def _resolve_auth_token(explicit_token: Optional[str] = None) -> Optional[str]:
+    candidate = explicit_token if explicit_token is not None else os.getenv("INSIGHT_EXECUTION_TOKEN", "")
+    cleaned = str(candidate or "").strip()
+    return cleaned or None
+
+
+def _resolve_strict_auth(explicit_strict: Optional[bool] = None) -> bool:
+    if explicit_strict is not None:
+        return bool(explicit_strict)
+    return (os.getenv("ENVIRONMENT") or "development").strip().lower() == "production"
+
+
 def _resolve_timeout(explicit_timeout: Optional[float] = None) -> float:
     if explicit_timeout is not None and explicit_timeout > 0:
         return float(explicit_timeout)
@@ -386,10 +398,24 @@ class QCGClient:
         base_url: Optional[str] = None,
         timeout_seconds: Optional[float] = None,
         http_client: Optional[httpx.Client] = None,
+        auth_token: Optional[str] = None,
+        strict_auth: Optional[bool] = None,
     ):
         self.base_url = _resolve_qcg_base_url(base_url)
         self.timeout_seconds = _resolve_timeout(timeout_seconds)
         self._injected_client = http_client
+        self._auth_token = _resolve_auth_token(auth_token)
+        self.strict_auth = _resolve_strict_auth(strict_auth)
+
+    def _build_auth_headers(self) -> Dict[str, str]:
+        if self._auth_token:
+            return {"Authorization": f"Bearer {self._auth_token}"}
+        if self.strict_auth:
+            raise QCGAuthError(
+                "QCG strict production authentication requires INSIGHT_EXECUTION_TOKEN",
+                status_code=401,
+            )
+        return {}
 
     def _request_json(
         self,
@@ -400,17 +426,24 @@ class QCGClient:
         fail_closed_422: bool = False,
     ) -> Any:
         url = f"{self.base_url}{path}"
+        headers = self._build_auth_headers()
         try:
             if self._injected_client is not None:
                 response = self._injected_client.request(
                     method,
                     url,
                     json=json_body,
+                    headers=headers or None,
                     timeout=self.timeout_seconds,
                 )
             else:
                 with httpx.Client(timeout=self.timeout_seconds) as client:
-                    response = client.request(method, url, json=json_body)
+                    response = client.request(
+                        method,
+                        url,
+                        json=json_body,
+                        headers=headers or None,
+                    )
         except httpx.TimeoutException as exc:
             raise QCGUnavailableError(f"QCG request timed out calling {path}") from exc
         except httpx.RequestError as exc:

@@ -180,7 +180,11 @@ export default function LiveDashboard() {
       setNewsItems([])
       setCategories([])
       setSelectedItem(null)
-      setFeedError('Failed to fetch live intelligence feed from the backend.')
+      setFeedError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to fetch live intelligence feed from the backend.'
+      )
     } finally {
       setIsLoading(false)
     }

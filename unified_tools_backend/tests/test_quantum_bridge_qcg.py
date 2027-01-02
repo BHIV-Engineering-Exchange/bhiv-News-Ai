@@ -10,6 +10,7 @@ from auth.bhiv_auth import get_jwt_secret
 from quantum_bridge import (
     BRIDGE_SCHEMA_VERSION,
     EligibilityGate,
+    QCGAuthError,
     QCGClient,
     QCGHardwareBlockedError,
     QCGValidationError,
@@ -513,3 +514,167 @@ def test_non_json_503_outage_triggers_classical_fallback():
     assert result["bridge_status"] == "CLASSICAL_FALLBACK"
     assert result["qcg"]["classification"] == "CLASSICAL_FALLBACK"
     assert result["qcg"]["counts"] is None
+
+
+def test_qcg_client_sends_bearer_token_from_env_and_constructor_without_leaking(monkeypatch):
+    seen_headers = []
+    seen_bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("Authorization"))
+        if request.url.path == "/hybrid/submit":
+            seen_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"status": "SUCCESS", "invocation_id": "t1", "response": {}, "evidence": {"trace_id": "t1"}})
+        return httpx.Response(200, json={"backends": ["aer_simulator"]})
+
+    monkeypatch.setenv("INSIGHT_EXECUTION_TOKEN", "env-token-placeholder")
+    env_client = QCGClient(http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    env_client.get_backends()
+    env_client.submit_hybrid(
+        workload_id="SAM-QBG-TEST01",
+        qasm_payload="OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nc = measure q;",
+        problem_size=2,
+        shots=100,
+        parent_trace_id="SAM-QBG-PARENT01",
+    )
+
+    assert seen_headers == [
+        "Bearer env-token-placeholder",
+        "Bearer env-token-placeholder",
+    ]
+    # Verify outbound payload matches documented HybridSubmitRequest contract with no invented classification field
+    assert set(seen_bodies[0].keys()) == {
+        "workload",
+        "workload_type",
+        "problem_size",
+        "shots",
+        "target_backend",
+        "is_qubo_compatible",
+        "requires_entanglement",
+        "requires_live_hardware",
+        "classical_fallback_acceptable",
+        "parent_trace_id",
+    }
+
+    # Constructor injection overrides env var for isolated tests
+    ctor_client = QCGClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        auth_token="ctor-token-placeholder",
+    )
+    ctor_client.get_backends()
+    assert seen_headers[-1] == "Bearer ctor-token-placeholder"
+
+
+def test_qcg_client_strict_auth_fails_closed_without_exposing_or_sending(monkeypatch):
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={"backends": ["aer_simulator"]})
+
+    monkeypatch.delenv("INSIGHT_EXECUTION_TOKEN", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    strict_env_client = QCGClient(http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(QCGAuthError) as exc_info:
+        strict_env_client.get_backends()
+    assert exc_info.value.status_code == 401
+    assert called is False
+
+    # Explicit strict_auth=True with blank injected token also fails closed
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    strict_ctor_client = QCGClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        auth_token="   ",
+        strict_auth=True,
+    )
+    with pytest.raises(QCGAuthError):
+        strict_ctor_client.submit_hybrid(
+            workload_id="SAM-QBG-TEST02",
+            qasm_payload="OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nc = measure q;",
+            problem_size=2,
+        )
+    assert called is False
+
+    # Non-strict mode preserves local/mock compatibility when token is unset
+    seen_auth = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        seen_auth.append(request.headers.get("Authorization"))
+        return httpx.Response(200, json={"backends": ["aer_simulator"]})
+
+    local_client = QCGClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(ok_handler)),
+        strict_auth=False,
+    )
+    local_client.get_backends()
+    assert seen_auth == [None]
+
+
+def test_qcg_client_auth_error_does_not_leak_token():
+    secret_marker = "test-secret-marker-not-logged"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"detail": "forbidden"})
+
+    client = QCGClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        auth_token=secret_marker,
+        strict_auth=True,
+    )
+    with pytest.raises(QCGAuthError) as exc_info:
+        client.get_backends()
+    assert exc_info.value.status_code == 403
+    assert secret_marker not in str(exc_info.value)
+    assert secret_marker not in repr(exc_info.value.details)
+
+
+def test_restricted_gup_and_non_public_requests_blocked_before_qcg_call(tmp_path):
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={"backends": ["aer_simulator"]})
+
+    service = QuantumBridgeService(
+        qcg_client=QCGClient(
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+            auth_token="test-token-placeholder",
+            strict_auth=True,
+        ),
+        output_store=OutputStore(str(tmp_path / "output")),
+    )
+
+    with pytest.raises(PermissionError):
+        service.execute(
+            QuantumBridgeRequest(
+                workload_type="SAMACHAR_SIGNAL_RANKING",
+                source_trace_id="GUP-SECRET-01",
+                signals=_sample_signals(),
+                classification=dict(PUBLIC_CLASSIFICATION),
+            )
+        )
+    with pytest.raises(PermissionError):
+        service.execute(
+            QuantumBridgeRequest(
+                workload_type="SAMACHAR_SIGNAL_RANKING",
+                workload_id="GUP-WORKLOAD-01",
+                signals=_sample_signals(),
+                classification=dict(PUBLIC_CLASSIFICATION),
+            )
+        )
+    with pytest.raises(PermissionError):
+        service.execute(
+            QuantumBridgeRequest(
+                workload_type="SAMACHAR_SIGNAL_RANKING",
+                signals=_sample_signals(),
+                classification={
+                    "route": "guptachar",
+                    "sensitivity_level": "restricted",
+                    "is_sensitive": True,
+                    "truth_level": 3,
+                },
+            )
+        )
+    assert called is False
