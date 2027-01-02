@@ -516,6 +516,37 @@ export interface NewsFeedResponse {
   items: NewsFeedItem[]
 }
 
+export class FeedHttpError extends Error {
+  status: number
+  url: string
+
+  constructor(message: string, status: number, url: string) {
+    super(message)
+    this.name = 'FeedHttpError'
+    this.status = status
+    this.url = url
+  }
+}
+
+async function buildFeedHttpError(response: Response, context: string, url: string): Promise<FeedHttpError> {
+  let detail = ''
+  try {
+    const errData = await response.json()
+    if (typeof errData?.detail === 'string' && errData.detail.trim()) {
+      detail = errData.detail.trim()
+    } else if (typeof errData?.message === 'string' && errData.message.trim()) {
+      detail = errData.message.trim()
+    } else if (typeof errData?.error === 'string' && errData.error.trim()) {
+      detail = errData.error.trim()
+    }
+  } catch {
+    // Non-JSON error body; keep status text fallback.
+  }
+  const statusInfo = response.statusText ? `${response.status} ${response.statusText}` : String(response.status)
+  const suffix = detail ? `: ${detail}` : ''
+  return new FeedHttpError(`${context} (HTTP ${statusInfo})${suffix}`, response.status, url)
+}
+
 export async function getSamacharNewsFeed(options?: {
   category?: string
   search?: string
@@ -523,53 +554,48 @@ export async function getSamacharNewsFeed(options?: {
   refresh?: boolean
   sortBy?: 'latest' | 'trending'
 }): Promise<NewsFeedResponse> {
-  try {
-    const params = new URLSearchParams()
-    if (options?.category && options.category !== 'all') {
-      params.set('category', options.category)
-    }
-    if (options?.search?.trim()) {
-      params.set('search', options.search.trim())
-    }
-    if (options?.limit) {
-      params.set('limit', String(options.limit))
-    }
-    if (options?.refresh) {
-      params.set('refresh', 'true')
-    }
-    if (options?.sortBy && options.sortBy !== 'latest') {
-      params.set('sort_by', options.sortBy)
-    }
-    const query = params.toString()
-    const url = `${SHARED_API_BASE}/api/v1/news-feed${query ? `?${query}` : ''}`
-    const response = await bhivFetch(url, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'ngrok-skip-browser-warning': 'true',
-      },
-    })
-    if (response.ok) {
-      const data = await response.json()
-      return {
-        success: Boolean(data.success ?? true),
-        count: data.count,
-        refreshed: Boolean(data.refreshed),
-        generated_at: data.generated_at,
-        sources_count: data.sources_count,
-        items: Array.isArray(data.items) ? data.items : [],
-      }
-    }
-  } catch (error) {
-    console.warn('Samachar news feed unavailable:', error)
+  const params = new URLSearchParams()
+  if (options?.category && options.category !== 'all') {
+    params.set('category', options.category)
   }
-
-  return { items: [] }
+  if (options?.search?.trim()) {
+    params.set('search', options.search.trim())
+  }
+  if (options?.limit) {
+    params.set('limit', String(options.limit))
+  }
+  if (options?.refresh) {
+    params.set('refresh', 'true')
+  }
+  if (options?.sortBy && options.sortBy !== 'latest') {
+    params.set('sort_by', options.sortBy)
+  }
+  const query = params.toString()
+  const url = `${SHARED_API_BASE}/api/v1/news-feed${query ? `?${query}` : ''}`
+  const response = await bhivFetch(url, {
+    method: 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'ngrok-skip-browser-warning': 'true',
+    },
+  })
+  if (!response.ok) {
+    throw await buildFeedHttpError(response, 'Failed to load Samachar news feed', url)
+  }
+  const data = await response.json()
+  return {
+    success: Boolean(data.success ?? true),
+    count: data.count,
+    refreshed: Boolean(data.refreshed),
+    generated_at: data.generated_at,
+    sources_count: data.sources_count,
+    items: Array.isArray(data.items) ? data.items : [],
+  }
 }
 
 export async function refreshSamacharNewsFeed(): Promise<NewsFeedResponse> {
+  const url = `${SHARED_API_BASE}/api/v1/news-feed/refresh`
   try {
-    const url = `${SHARED_API_BASE}/api/v1/news-feed/refresh`
     const response = await bhivFetch(url, {
       method: 'POST',
       headers: {
@@ -587,6 +613,8 @@ export async function refreshSamacharNewsFeed(): Promise<NewsFeedResponse> {
         items: Array.isArray(data.items) ? data.items : [],
       }
     }
+    const err = await buildFeedHttpError(response, 'Manual RSS refresh failed', url)
+    console.warn(`${err.message}; falling back to GET refresh`)
   } catch (error) {
     console.warn('Manual RSS refresh failed, falling back to GET refresh:', error)
   }
@@ -597,8 +625,9 @@ export async function getLiveIntelligenceFeed(): Promise<{
   items: LiveFeedItem[]
   generated_at?: string
 }> {
+  const url = `${SHARED_API_BASE}/api/v1/live-feed`
   try {
-    const response = await bhivFetch(`${SHARED_API_BASE}/api/v1/live-feed`, {
+    const response = await bhivFetch(url, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -612,6 +641,8 @@ export async function getLiveIntelligenceFeed(): Promise<{
         generated_at: data.generated_at,
       }
     }
+    const err = await buildFeedHttpError(response, 'Live intelligence feed unavailable', url)
+    console.warn(`${err.message}; falling back to Samachar news feed`)
   } catch (error) {
     console.warn('Live intelligence feed unavailable:', error)
   }
